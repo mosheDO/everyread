@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1e2433" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <title>Everyread</title>
+</head>
+<body>
+  <div id="app">
+    <!-- Library view -->
+    <section id="library-view">
+      <header class="topbar">
+        <h1>Everyread</h1>
+        <div class="topbar-actions">
+          <label class="btn primary" for="file-input">+ Add books</label>
+          <input id="file-input" type="file" multiple hidden
+                 accept=".epub,.mobi,.azw3,.fb2,.pdf,.cbz,.txt,.md,application/epub+zip" />
+          <select id="theme-select" title="Theme">
+            <option value="light">Light</option>
+            <option value="sepia">Sepia</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+      </header>
+
+      <div id="drop-hint" hidden>Drop books to add them to your library</div>
+
+      <main id="library-grid" class="empty">
+        <p id="empty-msg">
+          Your library is empty.<br />
+          Add EPUB, MOBI, PDF, FB2, CBZ or TXT files — they stay <b>on this device</b>,
+          work offline, and are never uploaded anywhere.
+        </p>
+      </main>
+    </section>
+
+    <!-- Reader view -->
+    <section id="reader-view" hidden>
+      <header class="topbar reader-bar">
+        <button id="back-btn" class="btn" title="Back to library">←</button>
+        <div id="reader-title" class="reader-title"></div>
+        <div id="reader-progress" class="reader-progress"></div>
+        <div class="topbar-actions">
+          <button id="zoom-out" class="btn slim" title="Smaller">−</button>
+          <button id="zoom-in" class="btn slim" title="Bigger">+</button>
+        </div>
+      </header>
+      <main id="reader-container"></main>
+    </section>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
