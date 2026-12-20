@@ -21,6 +21,9 @@ html, body {
 
 #app { height: 100%; }
 #library-view, #reader-view { display: flex; flex-direction: column; height: 100%; }
+/* Author display rules above would override the UA's [hidden] { display: none },
+   so view switching via the hidden attribute needs an explicit win. */
+#library-view[hidden], #reader-view[hidden] { display: none !important; }
 
 /* ---------- top bars ---------- */
 .topbar {
@@ -130,7 +133,7 @@ select {
 #reader-container { flex: 1; position: relative; overflow: hidden; display: flex; }
 
 /* foliate-view fills the container */
-foliate-view { flex: 1; }
+foliate-view { flex: 1; min-height: 0; }
 
 /* PDF page */
 #reader-container .pdf-scroll {

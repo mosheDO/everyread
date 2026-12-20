@@ -15,16 +15,23 @@ export async function createFoliateReader({ container, file, locator, theme, onR
   container.append(view)
 
   await view.open(book)
-  if (locator) {
-    try { await view.init({ lastLocation: locator }) }
-    catch { await view.goToFraction(0) }
+  // NOTE: init() must ALWAYS be called — with no lastLocation it falls through
+  // to `next()`, which is what creates the internal view and triggers the
+  // first render. Skipping it leaves the paginator idle (blank screen).
+  try {
+    await view.init(locator ? { lastLocation: locator } : {})
+  } catch {
+    try { await view.goToFraction(0) } catch { /* book with no renderable sections */ }
   }
 
   view.addEventListener('relocate', e => {
     const d = e.detail
+    // foliate's lastLocation carries a DOM Range (not structured-cloneable);
+    // strip it — resolveNavigation restores from `fraction`/`cfi` anyway.
+    const { range, ...locator } = view.lastLocation ?? {}
     onRelocate?.({
       fraction: d.fraction ?? 0,
-      locator: view.lastLocation,
+      locator: locator && locator.fraction != null ? locator : null,
       // human label, e.g. "12 / 340" when the book has page metadata
       label: d.pageItem
         ? `${d.pageItem.current} / ${d.pageItem.total}`

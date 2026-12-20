@@ -51,19 +51,21 @@ export function initLibrary({ onOpen }) {
   })
 }
 
+const REFLOWABLE = ['epub', 'mobi', 'azw3', 'fb2', 'cbz'] // foliate-js formats
+const SUPPORTED = [...REFLOWABLE, 'pdf', 'txt', 'md']
+
 export async function importFiles(fileList) {
   const { createFoliateReader } = await import('./engines/foliate-engine.js')
   for (const file of fileList) {
     const ext = (file.name.split('.').pop() || '').toLowerCase()
-    const fmt = ['epub', 'mobi', 'azw3', 'fb2', 'cbz'].includes(ext) ? ext
-      : ['txt', 'md'].includes(ext) ? ext
-      : null
+    const fmt = SUPPORTED.includes(ext) ? ext : null
     if (!fmt) continue
     let meta = { format: fmt }
+    let tmp = null
     try {
       // read title/author/cover without fully rendering
-      if (['epub', 'mobi', 'azw3', 'fb2', 'cbz'].includes(fmt)) {
-        const tmp = document.createElement('div')
+      if (REFLOWABLE.includes(fmt)) {
+        tmp = document.createElement('div')
         tmp.style.display = 'none'
         document.body.append(tmp)
         const r = await createFoliateReader({
@@ -73,9 +75,9 @@ export async function importFiles(fileList) {
         meta.author = r.metadata.author || ''
         try { meta.cover = await r.getCover() } catch { /* some books have no cover */ }
         r.destroy()
-        tmp.remove()
       }
     } catch { /* keep filename as title */ }
+    finally { tmp?.remove() }
     await db.addBook(file, meta)
   }
 }

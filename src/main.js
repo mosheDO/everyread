@@ -23,6 +23,9 @@ const THEMES = {
 
 let engine = null
 let activeBook = null
+let activeBookId = null
+let pendingPatch = null
+let saveTimer = null
 
 const theme = () => THEMES[localStorage.getItem('everyread-theme') ?? 'dark'] ?? THEMES.dark
 themeSelect.value = localStorage.getItem('everyread-theme') ?? 'dark'
@@ -64,11 +67,17 @@ async function openBook(id) {
 
   const factory = await pickEngine(file, book.format)
 
-  // debounce progress writes
-  let saveTimer = null
+  // progress writes are debounced while reading and flushed on close,
+  // so the last position is never lost or delayed
   const persist = patch => {
+    pendingPatch = patch
     clearTimeout(saveTimer)
-    saveTimer = setTimeout(() => db.saveState(id, patch), 400)
+    saveTimer = setTimeout(async () => {
+      if (activeBookId != null && pendingPatch) {
+        await db.saveState(activeBookId, pendingPatch)
+        pendingPatch = null
+      }
+    }, 400)
   }
 
   engine = await factory({
@@ -92,14 +101,25 @@ async function openBook(id) {
     },
   })
   activeBook = book
+  activeBookId = id
   addTapZones()
 }
 
 async function closeBook() {
   removeTapZones()
+  // flush any debounced progress write so the card is immediately accurate
+  clearTimeout(saveTimer)
+  try {
+    if (activeBookId != null && pendingPatch) await db.saveState(activeBookId, pendingPatch)
+  } catch (e) {
+    console.error('everyread: failed to flush reading state', e)
+  } finally {
+    pendingPatch = null
+  }
   try { engine?.destroy?.() } catch { /* noop */ }
   engine = null
   activeBook = null
+  activeBookId = null
   readerContainer.innerHTML = ''
   readerView.hidden = true
   libraryView.hidden = false

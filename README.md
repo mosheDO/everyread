@@ -25,6 +25,19 @@ npm run preview   # serve the production build
 Then **install it as an app**: browser menu → "Install / Add to Home Screen".
 It works fully offline (books + engines are cached by the service worker).
 
+## Testing
+
+End-to-end browser test (imports a generated EPUB + PDF, verifies rendering,
+page turns, progress save/restore, and the view-switching regression):
+
+```bash
+python3 tests/make_fixtures.py   # builds tests/fixtures/*.epub|.pdf (once)
+npm run build && npm run preview -- --port 4173 &
+python3 tests/e2e_read.py        # expects the preview server on :4173
+```
+
+Requires `playwright` + its chromium (`python3 -m playwright install chromium`).
+
 ## Architecture
 
 ```
