@@ -1,0 +1,32 @@
+import { defineConfig } from 'vite'
+import { VitePWA } from 'vite-plugin-pwa'
+
+export default defineConfig({
+  plugins: [
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeAssets: ['icons/*.png'],
+      manifest: {
+        name: 'Everyread',
+        short_name: 'Everyread',
+        description: 'Offline-first web reader for every device — EPUB, PDF, MOBI, FB2, CBZ, TXT',
+        start_url: '/',
+        display: 'standalone',
+        background_color: '#14171e',
+        theme_color: '#1e2433',
+        icons: [
+          { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: '/icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      },
+      workbox: {
+        // precache everything, including the pdf.js worker (.mjs) and foliate chunks
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2,mjs,wasm}'],
+        navigateFallback: '/index.html',
+        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+      },
+    }),
+  ],
+  build: { target: 'es2022' },
+})
