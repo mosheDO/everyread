@@ -194,6 +194,22 @@ export async function createFoliateReader({
   // ---- progress ----
   view.addEventListener('relocate', e => {
     const d = e.detail
+    // page numbers: prefer the publisher's page-list; otherwise use the
+    // paginator's real per-section pages (renderer.page is 0-based)
+    const r = view.renderer
+    let label = null
+    if (d.pageItem) {
+      label = `Page ${d.pageItem.current} / ${d.pageItem.total}`
+    } else if (r?.pages > 0) {
+      const pg = Math.min(Math.max(r.page + 1, 1), r.pages)
+      label = `p. ${pg} / ${r.pages}`
+      // print the page number in the paginator's footer margin slot
+      // (like a real book, bottom of the page)
+      const foot = r.feet?.[0]
+      if (foot && foot.textContent !== String(pg)) foot.textContent = String(pg)
+    } else if (d.section != null && d.sectionTotal != null) {
+      label = `${d.section + 1} / ${d.sectionTotal}`
+    }
     // foliate's lastLocation carries a DOM Range (not structured-cloneable);
     // strip it — resolveNavigation restores from `fraction`/`cfi` anyway.
     const { range, ...loc } = view.lastLocation ?? {}
@@ -201,11 +217,7 @@ export async function createFoliateReader({
       fraction: d.fraction ?? 0,
       locator: loc && loc.fraction != null ? loc : null,
       tocHref: d.tocItem?.href ?? null,
-      label: d.pageItem
-        ? `${d.pageItem.current} / ${d.pageItem.total}`
-        : d.section != null && d.sectionTotal != null
-          ? `${d.section + 1} / ${d.sectionTotal}`
-          : null,
+      label,
     })
   })
 
