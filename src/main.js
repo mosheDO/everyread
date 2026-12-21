@@ -774,3 +774,6 @@ markActiveThemeButton()
 markActivePageMode()
 db.requestPersistence()
 render()
+// one-time: give pre-hash library records their content hashes so duplicate
+// detection covers books imported before this feature existed
+db.backfillHashes().catch(() => {})

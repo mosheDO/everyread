@@ -2,9 +2,14 @@
 // Books live on-device. Nothing ever leaves it (until optional sync is added).
 
 const DB_NAME = 'everyread'
-const VERSION = 2
+const VERSION = 3
 
 let dbPromise = null
+
+/** SHA-256 of an ArrayBuffer, hex-encoded (Web Crypto). */
+export const sha256 = async buf =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))]
+    .map(b => b.toString(16).padStart(2, '0')).join('')
 
 function openDb() {
   if (dbPromise) return dbPromise
@@ -24,6 +29,9 @@ function openDb() {
         const s = db.createObjectStore('bookmarks', { keyPath: 'id' })
         s.createIndex('bookId', 'bookId')
       }
+      // v3: duplicate detection — content-hash index on books
+      const books = req.transaction.objectStore('books')
+      if (!books.indexNames.contains('sha256')) books.createIndex('sha256', 'sha256')
     }
     req.onsuccess = () => {
       const db = req.result
@@ -63,10 +71,38 @@ export async function addBook(file, meta = {}) {
     size: file.size,
     addedAt: Date.now(),
     cover: meta.cover ?? null, // Blob | null
+    sha256: meta.sha256 ?? null, // content hash — duplicate detection
   }
   await tx('books', 'readwrite', s => s.put(record))
   await tx('files', 'readwrite', s => s.put({ id, blob: file }))
   return record
+}
+
+/** Find an existing book with identical content (by SHA-256), if any. */
+export async function findBookByHash(sha256Hex) {
+  if (!sha256Hex) return null
+  const db = await openDb()
+  return new Promise((resolve, reject) => {
+    const t = db.transaction('books', 'readonly')
+    const req = t.objectStore('books').index('sha256').get(sha256Hex)
+    t.oncomplete = () => resolve(req.result ?? null)
+    t.onerror = () => reject(t.error)
+  })
+}
+
+/** One-time: hash stored files for records created before sha256 existed,
+ *  so duplicate detection covers the whole legacy library. */
+export async function backfillHashes() {
+  const books = (await tx('books', 'readonly', s => s.getAll())) || []
+  for (const b of books) {
+    if (b.sha256) continue
+    const file = await getFile(b.id)
+    if (!file) continue
+    try {
+      const sha = await sha256(await file.arrayBuffer())
+      await tx('books', 'readwrite', s => s.put({ ...b, sha256: sha }))
+    } catch { /* unreadable blob — leave unhashed */ }
+  }
 }
 
 export async function listBooks() {
