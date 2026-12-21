@@ -3,16 +3,21 @@
 
 import { makeBook } from '../vendor/foliate-js/view.js'
 import '../vendor/foliate-js/view.js' // registers <foliate-view>
+import { Overlayer } from '../vendor/foliate-js/overlayer.js'
 
 /**
  * Open a book file in a container.
  * Returns an engine handle:
  *   { metadata, getTOC, prev, next, goTo, goToFraction, setTheme, adjustFont,
- *     destroy, engineKind: 'foliate' }
+ *     search, selectMatch, clearSearch, addAnnotation, deleteAnnotation,
+ *     getLocation, initTTS, getTTS, destroy, engineKind: 'foliate' }
+ * Callbacks: onRelocate, onCenterTap, onSelection (text selected / cleared),
+ *   onAnnotationClick (existing highlight tapped), onOverlayReady (section
+ *   doc ready — main re-draws persisted annotations).
  */
 export async function createFoliateReader({
   container, file, locator, theme, fontScale = 1,
-  onRelocate, onCenterTap,
+  onRelocate, onCenterTap, onSelection, onAnnotationClick, onOverlayReady,
 }) {
   const book = await makeBook(file)
   // single page on every screen size: pre-paginated books (CBZ, fixed-layout
@@ -76,7 +81,7 @@ export async function createFoliateReader({
   // ---- wheel-to-turn: same iframe caveat as taps — attach per section doc.
   // Deltas accumulate to a threshold, then a short lock swallows trackpad
   // momentum so one gesture = one page turn.
-  const attachWheel = (doc, target) => {
+  const attachWheel = (doc, target, onlyInView = false) => {
     if (target.__erWheeled) return
     target.__erWheeled = true
     let accum = 0, lockUntil = 0, dir = 0
@@ -96,6 +101,9 @@ export async function createFoliateReader({
     doc.addEventListener('wheel', e => {
       if (e.ctrlKey) return                        // browser pinch/ctrl+zoom
       if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return // horizontal: ignore
+      // main-document listener: only turn pages for wheel over the book —
+      // never over the menu sheet, top bar or seek bar
+      if (onlyInView && e.target !== view && !e.target.closest?.('foliate-view')) return
       e.preventDefault()
       const now = Date.now()
       if (now < lockUntil) {
@@ -112,12 +120,48 @@ export async function createFoliateReader({
       lockUntil = now + 250
     }, { passive: false })
   }
+
+  // ---- text selection → quotes/highlights (per section doc, like taps) ----
+  // 'selectionchange' fires constantly during drag; debounce and only report
+  // settled selections with actual text (or null when cleared).
+  const attachSelection = doc => {
+    if (doc.__erSelHook) return
+    doc.__erSelHook = true
+    let timer = null
+    doc.addEventListener('selectionchange', () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        const sel = doc.getSelection()
+        const text = sel?.toString()?.trim()
+        if (!sel || sel.isCollapsed || !text) return onSelection?.(null)
+        // resolve the section index for this doc (contents are few)
+        const c = (view.renderer?.getContents?.() ?? []).find(x => x.doc === doc)
+        if (!c) return
+        try {
+          const cfi = view.getCFI(c.index, sel.getRangeAt(0))
+          onSelection?.({ text, cfi })
+        } catch { /* exotic range — ignore */ }
+      }, 120)
+    })
+  }
+
+  // ---- annotation drawing (kind → overlayer style) ----
+  view.addEventListener('draw-annotation', ({ detail: { draw, annotation } }) => {
+    draw(annotation.kind === 'quote' ? Overlayer.highlight : Overlayer.underline,
+      { color: annotation.color })
+  })
+  // tapping an existing highlight/quote in the text
+  view.addEventListener('show-annotation', ({ detail }) => onAnnotationClick?.(detail))
+  // a section doc gained its overlay: main re-draws persisted annotations
+  view.addEventListener('create-overlay', ({ detail }) => onOverlayReady?.(detail))
+
   // register BEFORE open(): the first section may load during init()
   view.addEventListener('load', ({ detail: { doc } }) => {
     attachTap(doc)
     attachWheel(doc, doc)
+    attachSelection(doc)
   })
-  attachWheel(view.ownerDocument, view) // wheel outside iframes (blank spots)
+  attachWheel(view.ownerDocument, view, true) // wheel on the view (blank spots)
 
   await view.open(book)
   setAttrs()
@@ -139,6 +183,7 @@ export async function createFoliateReader({
         if (!c?.doc) continue
         attachTap(c.doc)
         attachWheel(c.doc, c.doc)
+        attachSelection(c.doc)
       }
       return
     }
@@ -192,6 +237,24 @@ export async function createFoliateReader({
     next: () => view.next(),
     goTo: target => view.goTo(target),
     goToFraction: frac => view.goToFraction(frac),
+    // jump to a search match and select it on the page
+    selectMatch: cfi => view.select(cfi),
+    deselect: () => view.deselect(),
+    // async generator: yields {progress}, {label, subitems:[{cfi, excerpt}]}, 'done'
+    search: query => view.search({ query }),
+    clearSearch: () => view.clearSearch(),
+    // annotations: {cfi, kind, color, note} — drawn via the engine's
+    // draw-annotation wiring; remove by cfi
+    addAnnotation: a => view.addAnnotation({ value: a.cfi, ...a }),
+    deleteAnnotation: cfi => view.deleteAnnotation({ value: cfi }),
+    // current position for bookmarks: CFI (restorable via goTo)
+    getLocation: () => ({
+      cfi: view.lastLocation?.cfi ?? null,
+      fraction: view.lastLocation?.fraction ?? 0,
+    }),
+    // ---- TTS (reflowable formats only) ----
+    initTTS: () => view.initTTS(),
+    getTTS: () => view.tts ?? null,
     setTheme: t => { currentTheme = t; applyStyles() },
     adjustFont: delta => {
       currentFontScale = Math.min(2.5, Math.max(0.6, currentFontScale + delta))

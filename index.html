@@ -27,6 +27,18 @@
 
       <div id="drop-hint" hidden>Drop books to add them to your library</div>
 
+      <div id="library-toolbar" hidden>
+        <input id="library-search" type="search" placeholder="Search your books…" />
+        <select id="library-sort" title="Sort by">
+          <option value="recent">Recent</option>
+          <option value="title">Title</option>
+          <option value="author">Author</option>
+          <option value="progress">Progress</option>
+        </select>
+      </div>
+
+      <button id="continue-reading" class="continue-card" hidden></button>
+
       <main id="library-grid" class="empty">
         <p id="empty-msg">
           Your library is empty.<br />
@@ -42,6 +54,8 @@
         <button id="back-btn" class="btn icon" title="Back to library">←</button>
         <div id="reader-title" class="reader-title"></div>
         <div id="reader-progress" class="reader-progress"></div>
+        <button id="bookmark-btn" class="btn icon" title="Bookmark this page" hidden>☆</button>
+        <button id="listen-btn" class="btn icon" title="Read aloud" hidden>▶︎</button>
         <button id="menu-btn" class="btn icon" title="Contents & settings">☰</button>
       </header>
 
@@ -53,14 +67,38 @@
                aria-label="Reading position" />
       </div>
 
+      <!-- text-selection bar: save highlights & quotes -->
+      <div id="selection-bar" hidden>
+        <span id="selection-text"></span>
+        <div class="selection-actions">
+          <button id="sel-highlight" class="btn small" title="Mark this text">Highlight</button>
+          <button id="sel-quote" class="btn small primary" title="Save as a quote (with a note)">Quote</button>
+          <button id="sel-dismiss" class="btn icon small" title="Dismiss">×</button>
+        </div>
+      </div>
+
       <!-- reader menu sheet -->
       <div id="sheet-backdrop" hidden></div>
       <aside id="reader-sheet" hidden>
         <nav class="sheet-tabs" id="sheet-tabs">
           <button data-tab="toc" class="active">Contents</button>
+          <button data-tab="search">Search</button>
+          <button data-tab="quotes">Quotes</button>
+          <button data-tab="bookmarks">Marks</button>
           <button data-tab="settings">Aa</button>
         </nav>
         <div id="sheet-tab-toc" class="sheet-panel"><div id="toc-wrap"></div></div>
+        <div id="sheet-tab-search" class="sheet-panel" hidden>
+          <form id="search-form">
+            <input id="search-input" type="search" placeholder="Search in book…"
+                   autocomplete="off" />
+            <button type="submit" class="btn small primary">Find</button>
+          </form>
+          <div id="search-status" class="hint" hidden></div>
+          <div id="search-results"></div>
+        </div>
+        <div id="sheet-tab-quotes" class="sheet-panel" hidden><div id="quotes-list"></div></div>
+        <div id="sheet-tab-bookmarks" class="sheet-panel" hidden><div id="bookmarks-list"></div></div>
         <div id="sheet-tab-settings" class="sheet-panel" hidden>
           <div class="setting-row">
             <span class="setting-label">Text size</span>

@@ -19,12 +19,35 @@ const sheetBackdrop = document.getElementById('sheet-backdrop')
 const readerSheet = document.getElementById('reader-sheet')
 const sheetTabs = document.getElementById('sheet-tabs')
 const tocWrap = document.getElementById('toc-wrap')
-const panelToc = document.getElementById('sheet-tab-toc')
-const panelSettings = document.getElementById('sheet-tab-settings')
 const fontDec = document.getElementById('font-dec')
 const fontInc = document.getElementById('font-inc')
 const readerThemeRow = document.getElementById('reader-theme-row')
 const slider = document.getElementById('progress-slider')
+
+// v0.3 features
+const bookmarkBtn = document.getElementById('bookmark-btn')
+const listenBtn = document.getElementById('listen-btn')
+const selectionBar = document.getElementById('selection-bar')
+const selectionText = document.getElementById('selection-text')
+const selHighlightBtn = document.getElementById('sel-highlight')
+const selQuoteBtn = document.getElementById('sel-quote')
+const selDismissBtn = document.getElementById('sel-dismiss')
+const searchForm = document.getElementById('search-form')
+const searchInput = document.getElementById('search-input')
+const searchStatus = document.getElementById('search-status')
+const searchResults = document.getElementById('search-results')
+const quotesList = document.getElementById('quotes-list')
+const bookmarksList = document.getElementById('bookmarks-list')
+const SHEET_PANELS = {
+  toc: document.getElementById('sheet-tab-toc'),
+  search: document.getElementById('sheet-tab-search'),
+  quotes: document.getElementById('sheet-tab-quotes'),
+  bookmarks: document.getElementById('sheet-tab-bookmarks'),
+  settings: document.getElementById('sheet-tab-settings'),
+}
+
+const HIGHLIGHT_COLOR = '#ffcf33'
+const QUOTE_COLOR = '#7bb661'
 
 // ---------- themes ----------
 // Full shell palettes + content (book page) colors per theme.
@@ -92,6 +115,12 @@ let pendingPatch = null
 let saveTimer = null
 let sliderDragging = false
 let tocView = null // foliate TOC tree (has setCurrentHref)
+let lastLabel = null // current chapter/page label (for bookmarks)
+let lastFraction = 0
+let currentSelection = null // { text, cfi } while the selection bar is up
+let savedAnnotations = [] // this book's stored highlights/quotes
+let bookmarkRows = [] // this book's stored bookmarks
+let searchActive = false
 
 // ---------- library <-> reader ----------
 
@@ -140,13 +169,20 @@ async function openBook(id) {
   }
 
   const onPosition = d => {
+    lastLabel = d.label ?? null
+    lastFraction = d.fraction ?? 0
     readerProgress.textContent = d.label ?? `${Math.round((d.fraction ?? 0) * 100)}%`
     if (!sliderDragging) slider.value = Math.round((d.fraction ?? 0) * 1000)
     if (d.tocHref && tocView?.setCurrentHref) {
       try { tocView.setCurrentHref(d.tocHref) } catch { /* between sections */ }
     }
     persist({ fraction: d.fraction ?? 0, locator: d.locator ?? null, page: d.page ?? null })
+    refreshBookmarkIcon()
   }
+
+  const reflowable = book.format !== 'pdf' && book.format !== 'txt' && book.format !== 'md'
+  bookmarkBtn.hidden = false
+  listenBtn.hidden = !reflowable
 
   engine = await factory({
     container: readerContainer,
@@ -157,24 +193,54 @@ async function openBook(id) {
     fraction: state?.fraction ?? 0,
     onRelocate: onPosition,
     onPage: d => {
+      lastLabel = d.label ?? null
+      lastFraction = d.fraction ?? 0
       readerProgress.textContent = d.label ?? ''
       if (!sliderDragging) slider.value = Math.round((d.fraction ?? 0) * 1000)
       persist({ fraction: d.fraction ?? 0, page: d.page ?? null, locator: null })
+      refreshBookmarkIcon()
     },
     onProgress: d => {
+      lastLabel = d.label ?? null
+      lastFraction = d.fraction ?? 0
       readerProgress.textContent = d.label ?? `${Math.round((d.fraction ?? 0) * 100)}%`
       if (!sliderDragging) slider.value = Math.round((d.fraction ?? 0) * 1000)
       persist({ fraction: d.fraction ?? 0 })
+      refreshBookmarkIcon()
     },
     onCenterTap: toggleImmersive,
+    // v0.3: selection → bar; overlay ready → redraw annotations; tap → list
+    onSelection: sel => {
+      currentSelection = sel
+      if (!sel) return hideSelectionBar()
+      selectionText.textContent =
+        sel.text.length > 90 ? sel.text.slice(0, 90) + '…' : sel.text
+      selectionBar.hidden = false
+    },
+    onOverlayReady: () => {
+      for (const a of savedAnnotations) engine.addAnnotation(a)
+    },
+    onAnnotationClick: ({ value }) => {
+      const row = quotesList.querySelector(`[data-cfi="${CSS.escape(value)}"]`)
+      if (row) { openSheet('quotes'); row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 900) }
+      else openSheet('quotes')
+    },
   })
   activeBook = book
   activeBookId = id
   buildTOC()
+  // load stored quotes/highlights + bookmarks for this book
+  savedAnnotations = await db.listAnnotations(id).catch(() => [])
+  for (const a of savedAnnotations) engine.addAnnotation(a)
+  bookmarkRows = await db.listBookmarks(id).catch(() => [])
+  refreshBookmarkIcon()
 }
 
 async function closeBook() {
   closeSheet()
+  stopTTS()
+  try { engine?.clearSearch?.() } catch { /* pdf/text engines don't have it */ }
+  hideSelectionBar()
   readerView.classList.remove('immersive')
   // flush any debounced progress write so the card is immediately accurate
   clearTimeout(saveTimer)
@@ -190,6 +256,15 @@ async function closeBook() {
   activeBook = null
   activeBookId = null
   tocView = null
+  savedAnnotations = []
+  bookmarkRows = []
+  currentSelection = null
+  searchActive = false
+  searchResults.replaceChildren()
+  quotesList.replaceChildren()
+  bookmarksList.replaceChildren()
+  bookmarkBtn.hidden = true
+  listenBtn.hidden = true
   readerContainer.innerHTML = ''
   readerView.hidden = true
   libraryView.hidden = false
@@ -219,24 +294,365 @@ document.addEventListener('keydown', e => {
 menuBtn.addEventListener('click', () => (readerSheet.hidden ? openSheet() : closeSheet()))
 sheetBackdrop.addEventListener('click', closeSheet)
 
-function openSheet() {
+let lastTab = 'toc'
+function openSheet(tab = lastTab) {
   readerSheet.hidden = false
   sheetBackdrop.hidden = false
   readerView.classList.remove('immersive')
+  selectSheetTab(tab)
 }
 function closeSheet() {
   readerSheet.hidden = true
   sheetBackdrop.hidden = true
 }
 
+function selectSheetTab(tab) {
+  lastTab = tab
+  for (const b of sheetTabs.querySelectorAll('button'))
+    b.classList.toggle('active', b.dataset.tab === tab)
+  for (const [name, panel] of Object.entries(SHEET_PANELS))
+    panel.hidden = name !== tab
+  if (tab === 'quotes') renderQuotes()
+  if (tab === 'bookmarks') renderBookmarks()
+}
+
 sheetTabs.addEventListener('click', e => {
   const btn = e.target.closest('button[data-tab]')
   if (!btn) return
-  for (const b of sheetTabs.querySelectorAll('button'))
-    b.classList.toggle('active', b === btn)
-  panelToc.hidden = btn.dataset.tab !== 'toc'
-  panelSettings.hidden = btn.dataset.tab !== 'settings'
+  selectSheetTab(btn.dataset.tab)
 })
+
+// ---------- full-text search (reflowable formats) ----------
+
+searchForm.addEventListener('submit', e => {
+  e.preventDefault()
+  const query = searchInput.value.trim()
+  if (!query || !engine?.search) return
+  runSearch(query)
+})
+
+async function runSearch(query) {
+  if (searchActive) return
+  searchActive = true
+  searchResults.replaceChildren()
+  searchStatus.hidden = false
+  searchStatus.textContent = 'Searching…'
+  let total = 0
+  try {
+    for await (const result of engine.search(query)) {
+      if (result === 'done') break
+      if (result.progress != null) {
+        searchStatus.textContent = `Searching… ${Math.round(result.progress * 100)}%`
+        continue
+      }
+      if (result.subitems?.length) {
+        total += result.subitems.length
+        searchResults.append(makeSearchSection(result.label, result.subitems))
+      }
+    }
+    searchStatus.textContent = total
+      ? `${total} result${total === 1 ? '' : 's'} for “${query}”`
+      : `No results for “${query}”`
+  } catch (e) {
+    console.error('everyread: search failed', e)
+    searchStatus.textContent = 'Search failed in this book.'
+  } finally {
+    searchActive = false
+  }
+}
+
+function makeSearchSection(label, subitems) {
+  const wrap = document.createElement('div')
+  wrap.className = 'search-section'
+  const h = document.createElement('h4')
+  h.textContent = label || '§'
+  wrap.append(h)
+  for (const { cfi, excerpt } of subitems) {
+    const row = document.createElement('button')
+    row.className = 'search-result'
+    const pre = document.createElement('span')
+    pre.textContent = excerpt.pre
+    const match = document.createElement('mark')
+    match.textContent = excerpt.match
+    const post = document.createElement('span')
+    post.textContent = excerpt.post
+    row.append(pre, match, post)
+    row.addEventListener('click', () => {
+      engine.selectMatch(cfi)
+      closeSheet()
+    })
+    wrap.append(row)
+  }
+  return wrap
+}
+
+// ---------- quotes & highlights ----------
+
+function hideSelectionBar() { selectionBar.hidden = true }
+
+selDismissBtn.addEventListener('click', () => {
+  hideSelectionBar()
+  try { engine?.deselect?.() } catch { /* noop */ }
+})
+
+async function saveSelection(kind) {
+  if (!currentSelection) return
+  const { text, cfi } = currentSelection
+  const note = kind === 'quote'
+    ? (prompt('Note for this quote (optional):') ?? '')
+    : ''
+  const color = kind === 'quote' ? QUOTE_COLOR : HIGHLIGHT_COLOR
+  const rec = await db.addAnnotation({
+    bookId: activeBookId, cfi, kind, text, note, color,
+  })
+  savedAnnotations.push(rec)
+  engine.addAnnotation(rec)
+  hideSelectionBar()
+  try { engine?.deselect?.() } catch { /* noop */ }
+  if (SHEET_PANELS.quotes.hidden === false) renderQuotes()
+}
+
+selHighlightBtn.addEventListener('click', () => saveSelection('highlight'))
+selQuoteBtn.addEventListener('click', () => saveSelection('quote'))
+
+async function renderQuotes() {
+  quotesList.replaceChildren()
+  if (activeBookId == null) return
+  savedAnnotations = await db.listAnnotations(activeBookId).catch(() => [])
+  if (!savedAnnotations.length) {
+    const p = document.createElement('p')
+    p.className = 'hint'
+    p.textContent = 'Select text while reading, then tap Highlight or Quote.'
+    quotesList.append(p)
+    return
+  }
+  for (const a of savedAnnotations) {
+    const row = document.createElement('div')
+    row.className = `quote-row ${a.kind}`
+    row.dataset.cfi = a.cfi
+    const text = document.createElement('p')
+    text.className = 'quote-text'
+    text.textContent = a.text.length > 140 ? a.text.slice(0, 140) + '…' : a.text
+    row.append(text)
+    if (a.note) {
+      const note = document.createElement('p')
+      note.className = 'quote-note'
+      note.textContent = a.note
+      row.append(note)
+    }
+    const meta = document.createElement('div')
+    meta.className = 'quote-meta'
+    const when = document.createElement('span')
+    when.textContent = new Date(a.createdAt).toLocaleDateString()
+    const del = document.createElement('button')
+    del.className = 'btn small'
+    del.textContent = 'Remove'
+    del.addEventListener('click', async e => {
+      e.stopPropagation()
+      engine.deleteAnnotation(a.cfi)
+      await db.deleteAnnotation(a.id)
+      savedAnnotations = savedAnnotations.filter(x => x.id !== a.id)
+      renderQuotes()
+    })
+    meta.append(when, del)
+    row.append(meta)
+    row.addEventListener('click', () => {
+      engine.goTo(a.cfi)
+      closeSheet()
+    })
+    quotesList.append(row)
+  }
+}
+
+// ---------- bookmarks (all formats) ----------
+
+bookmarkBtn.addEventListener('click', async () => {
+  if (!engine?.getLocation) return
+  const existing = bookmarkAtCurrentPosition()
+  if (existing) {
+    await db.deleteBookmark(existing.id)
+    bookmarkRows = bookmarkRows.filter(b => b.id !== existing.id)
+  } else {
+    const loc = engine.getLocation()
+    const rec = await db.addBookmark({
+      bookId: activeBookId,
+      cfi: loc.cfi ?? null, // reflowable: CFI
+      page: loc.page ?? null, // pdf: page number
+      fraction: loc.fraction ?? 0, // text: scroll fraction
+      label: lastLabel ?? `${Math.round((loc.fraction ?? lastFraction) * 100)}%`,
+    })
+    bookmarkRows.push(rec)
+  }
+  refreshBookmarkIcon()
+  if (SHEET_PANELS.bookmarks.hidden === false) renderBookmarks()
+})
+
+function bookmarkAtCurrentPosition() {
+  if (!engine?.getLocation) return null
+  const loc = engine.getLocation()
+  if (loc.cfi != null) return bookmarkRows.find(b => b.cfi === loc.cfi) ?? null
+  if (loc.page != null) return bookmarkRows.find(b => b.page === loc.page) ?? null
+  return bookmarkRows.find(b => Math.abs((b.fraction ?? 0) - (loc.fraction ?? 0)) < 0.005) ?? null
+}
+
+function refreshBookmarkIcon() {
+  if (!engine?.getLocation) return
+  const marked = bookmarkAtCurrentPosition()
+  bookmarkBtn.textContent = marked ? '★' : '☆'
+  bookmarkBtn.classList.toggle('marked', !!marked)
+  bookmarkBtn.title = marked ? 'Remove bookmark' : 'Bookmark this page'
+}
+
+async function renderBookmarks() {
+  bookmarksList.replaceChildren()
+  if (activeBookId == null) return
+  bookmarkRows = await db.listBookmarks(activeBookId).catch(() => [])
+  if (!bookmarkRows.length) {
+    const p = document.createElement('p')
+    p.className = 'hint'
+    p.textContent = 'Tap ☆ in the toolbar to bookmark the current page.'
+    bookmarksList.append(p)
+    return
+  }
+  for (const b of [...bookmarkRows].reverse()) {
+    const row = document.createElement('div')
+    row.className = 'bookmark-row'
+    row.dataset.id = b.id
+    const label = document.createElement('span')
+    label.textContent = b.label || 'Bookmark'
+    const del = document.createElement('button')
+    del.className = 'btn small'
+    del.textContent = 'Remove'
+    del.addEventListener('click', async e => {
+      e.stopPropagation()
+      await db.deleteBookmark(b.id)
+      bookmarkRows = bookmarkRows.filter(x => x.id !== b.id)
+      renderBookmarks()
+      refreshBookmarkIcon()
+    })
+    row.append(label, del)
+    row.addEventListener('click', () => {
+      if (b.cfi) engine.goTo(b.cfi)
+      else if (b.page != null) engine.goTo(b.page)
+      else engine.goToFraction(b.fraction ?? 0)
+      closeSheet()
+    })
+    bookmarksList.append(row)
+  }
+}
+
+// ---------- read aloud (TTS, reflowable formats) ----------
+
+let ttsPlaying = false
+
+function updateListenBtn() {
+  listenBtn.textContent = ttsPlaying ? '⏸' : '▶︎'
+  listenBtn.classList.toggle('playing', ttsPlaying)
+  listenBtn.title = ttsPlaying ? 'Stop reading aloud' : 'Read aloud'
+}
+
+listenBtn.addEventListener('click', () => (ttsPlaying ? stopTTS() : startTTS()))
+
+function stopTTS() {
+  ttsPlaying = false
+  updateListenBtn()
+  try { speechSynthesis?.cancel?.() } catch { /* noop */ }
+}
+
+async function startTTS() {
+  if (!engine?.initTTS) return
+  if (!('speechSynthesis' in window)) {
+    alert('This browser cannot read aloud (no speech synthesis).')
+    return
+  }
+  try {
+    await engine.initTTS()
+    await speakFromCurrent()
+  } catch (e) {
+    console.error('everyread: TTS failed', e)
+    stopTTS()
+  }
+}
+
+// Speak from the current page onward: loop blocks (sentences/paragraphs),
+// then follow into the next section until stopped.
+async function speakFromCurrent() {
+  ttsPlaying = true
+  updateListenBtn()
+  speakBlocks(engine.getTTS()?.start())
+}
+
+// tts.js yields SSML per block: <speak>…<mark name="n"/>…</speak>.
+// Split on marks so each utterance highlights its text while spoken.
+function parseSSML(ssml) {
+  const doc = new DOMParser().parseFromString(ssml, 'application/xml')
+  if (doc.querySelector('parsererror')) return []
+  const segments = []
+  let current = { mark: null, text: '' }
+  const walk = node => {
+    for (const child of node.childNodes) {
+      if (child.nodeType === 3) { current.text += child.nodeValue; continue }
+      if (child.localName === 'mark') {
+        if (current.text.trim()) segments.push(current)
+        current = { mark: child.getAttribute('name'), text: '' }
+        continue
+      }
+      walk(child)
+      if (child.localName && !['w', 's', 'token', 'say-as'].includes(child.localName))
+        current.text += ' '
+    }
+  }
+  walk(doc.documentElement)
+  if (current.text.trim()) segments.push(current)
+  return segments
+}
+
+function speakBlocks(ssml) {
+  if (!ttsPlaying) return
+  const segments = parseSSML(ssml ?? '')
+  if (!segments.length) return continueTTS()
+  const tts = engine.getTTS()
+  let i = 0
+  const speakSegment = () => {
+    if (!ttsPlaying) return
+    const seg = segments[i]
+    if (!seg) return continueTTS()
+    const u = new SpeechSynthesisUtterance(seg.text)
+    u.lang = navigator.language
+    if (seg.mark && tts?.setMark) {
+      u.onstart = () => { try { tts.setMark(seg.mark) } catch { /* noop */ } }
+    }
+    u.onend = () => { i++; speakSegment() }
+    u.onerror = () => { i++; speakSegment() }
+    try { speechSynthesis.speak(u) } catch { return stopTTS() }
+    // headless/browsers with no voices never fire onend — don't hang forever
+    if (!speechSynthesis.getVoices?.().length) {
+      setTimeout(() => {
+        if (ttsPlaying && !speechSynthesis.speaking && !speechSynthesis.pending) stopTTS()
+      }, 2500)
+    }
+  }
+  speakSegment()
+}
+
+// block list exhausted → next block, crossing sections when needed
+async function continueTTS() {
+  if (!ttsPlaying) return
+  const tts = engine.getTTS()
+  if (tts) {
+    const next = tts.next()
+    if (next) return speakBlocks(next)
+  }
+  // end of section: turn the page, re-init TTS on the new doc, keep going
+  try {
+    await engine.next()
+    await new Promise(r => setTimeout(r, 300))
+    await engine.initTTS()
+    const fresh = engine.getTTS()
+    if (!fresh) return stopTTS()
+    speakBlocks(fresh.start())
+  } catch { stopTTS() }
+}
 
 // ---------- TOC ----------
 

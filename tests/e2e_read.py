@@ -137,6 +137,93 @@ def desktop(p):
     fb = page.evaluate(FRACTION)
     ok('wheel up turned back', fb < fw, f'{fw:.4f} -> {fb:.4f}')
 
+    print('[desktop] in-book full-text search')
+    page.click('#menu-btn')
+    page.wait_for_selector('#reader-sheet:not([hidden])')
+    page.click('button[data-tab="search"]')
+    page.fill('#search-input', 'paragraph')
+    page.press('#search-input', 'Enter')
+    # results stream in per chapter; the status line is set once the search completes
+    page.wait_for_function(
+        "() => /results for/.test(document.querySelector('#search-status').textContent)",
+        timeout=20000)
+    n_results = page.locator('.search-result').count()
+    ok('search found the word in all chapters', n_results >= 30, f'{n_results} results')
+    page.locator('.search-result').first.click()
+    page.wait_for_function("""() => {
+        const v = document.querySelector('foliate-view')
+        const doc = v.renderer.getContents()[0].doc
+        return doc.getSelection().toString().length > 0
+    }""", timeout=10000)
+    ok('search result jump selects the match on the page', True)
+
+    print('[desktop] bookmarks')
+    fbm = page.evaluate(FRACTION)
+    page.click('#bookmark-btn')
+    page.wait_for_timeout(400)
+    ok('bookmark icon turns marked', page.evaluate(
+        "() => document.getElementById('bookmark-btn').classList.contains('marked')"))
+    page.click('#menu-btn')
+    page.click('button[data-tab="bookmarks"]')
+    page.wait_for_selector('.bookmark-row', timeout=5000)
+    ok('bookmark listed in Marks tab', True)
+    page.keyboard.press('Escape')  # close sheet
+    page.mouse.wheel(0, 240)   # move away
+    page.wait_for_function(f"() => (%s)() > {fbm}" % FRACTION, timeout=10000)
+    page.click('#menu-btn')
+    page.click('button[data-tab="bookmarks"]')
+    page.wait_for_selector('.bookmark-row')
+    page.locator('.bookmark-row').first.click()
+    page.wait_for_function(f"() => Math.abs((%s)() - {fbm}) < 0.01" % FRACTION, timeout=10000)
+    ok('bookmark jump returns to the saved position', True)
+
+    print('[desktop] quote/highlight save + persistence')
+    page.evaluate("""() => {
+        const v = document.querySelector('foliate-view')
+        const doc = v.renderer.getContents()[0].doc
+        const walker = doc.createTreeWalker(doc.body, 4 /* text nodes */)
+        let node = walker.nextNode()
+        while (node && !node.nodeValue.trim()) node = walker.nextNode()
+        const range = doc.createRange()
+        range.setStart(node, 0)
+        range.setEnd(node, Math.min(30, node.nodeValue.length))
+        const sel = doc.getSelection()
+        sel.removeAllRanges()
+        sel.addRange(range)
+        doc.dispatchEvent(new Event('selectionchange'))
+    }""")
+    page.wait_for_selector('#selection-bar:not([hidden])', timeout=5000)
+    ok('selection bar appears for selected text', True)
+    page.click('#sel-highlight')
+    page.click('#menu-btn')
+    page.click('button[data-tab="quotes"]')
+    page.wait_for_selector('.quote-row', timeout=5000)
+    ok('saved highlight appears in Quotes tab', True)
+    # persistence: close the book, reopen it, the highlight must still be there
+    page.keyboard.press('Escape')   # close sheet
+    page.wait_for_timeout(300)
+    page.keyboard.press('Escape')   # close book
+    page.wait_for_selector('#library-view:not([hidden])')
+    page.locator('.book-card').first.click()
+    page.wait_for_selector('#reader-view:not([hidden])')
+    page.wait_for_timeout(1500)
+    page.click('#menu-btn')
+    page.click('button[data-tab="quotes"]')
+    page.wait_for_selector('.quote-row', timeout=5000)
+    ok('highlight persists after closing and reopening the book', True)
+
+    print('[desktop] read aloud (TTS)')
+    page.keyboard.press('Escape')   # close sheet
+    page.wait_for_timeout(300)
+    page.click('#listen-btn')
+    page.wait_for_timeout(500)
+    ok('listen button enters playing state', page.evaluate(
+        "() => document.getElementById('listen-btn').classList.contains('playing')"))
+    page.click('#listen-btn')
+    page.wait_for_timeout(300)
+    ok('listen button stops', page.evaluate(
+        "() => !document.getElementById('listen-btn').classList.contains('playing')"))
+
     print('[desktop] close, library shows progress')
     page.keyboard.press('Escape')
     page.wait_for_selector('#library-view:not([hidden])')
@@ -178,7 +265,55 @@ def desktop(p):
     page.wait_for_function(
         "() => document.querySelector('#reader-progress')?.textContent?.includes('1 / 2')")
     ok('wheel up turned PDF back to page 1', True)
+    page.click('#bookmark-btn')
+    page.wait_for_timeout(400)
+    ok('PDF bookmark saved (icon marked)', page.evaluate(
+        "() => document.getElementById('bookmark-btn').classList.contains('marked')"))
+    page.keyboard.press('ArrowRight')
+    page.wait_for_function(
+        "() => document.querySelector('#reader-progress')?.textContent?.includes('2 / 2')")
+    page.click('#menu-btn')
+    page.click('button[data-tab="bookmarks"]')
+    page.wait_for_selector('.bookmark-row')
+    page.locator('.bookmark-row').first.click()
+    page.wait_for_function(
+        "() => document.querySelector('#reader-progress')?.textContent?.includes('1 / 2')")
+    ok('PDF bookmark jump returns to page 1', True)
     page.screenshot(path=f'{SHOTS}/03-reader-pdf.png')
+
+    print('[desktop] library: continue banner, sort, search')
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#library-view:not([hidden])')
+    page.wait_for_selector('#continue-reading:not([hidden])', timeout=5000)
+    ok('continue-reading banner shows an unfinished book', True)
+    page.locator('#continue-reading').click()
+    page.wait_for_selector('#reader-view:not([hidden])')
+    page.wait_for_selector('foliate-view', timeout=10000)  # engine fully up
+    ok('continue banner reopens the book', True)
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#library-view:not([hidden])')
+    # sort by title
+    page.select_option('#library-sort', 'title')
+    page.wait_for_timeout(400)
+    first = page.locator('.book-card').first.inner_text()
+    ok('sort by title puts EPUB first', 'Everyread' in first, first.split('\n')[0])
+    page.select_option('#library-sort', 'recent')
+    page.wait_for_timeout(400)
+    first = page.locator('.book-card').first.inner_text()
+    ok('sort by recent puts the PDF first', 'test-doc' in first, first.split('\n')[0])
+    # library search box
+    page.fill('#library-search', 'everyread')
+    page.wait_for_timeout(400)
+    ok('library search filters to matching books',
+       page.locator('.book-card').count() == 1, f'{page.locator(".book-card").count()} cards')
+    page.fill('#library-search', 'zzz-nothing')
+    page.wait_for_timeout(400)
+    ok('library search with no match shows a message',
+       page.evaluate("() => document.querySelector('#empty-msg').textContent.includes('match')"))
+    page.fill('#library-search', '')
+    page.wait_for_timeout(400)
+    ok('clearing search restores all books',
+       page.locator('.book-card').count() == 2)
 
     browser.close()
     print(f'\nDESKTOP: {len(PASS)} checks passed')

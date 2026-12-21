@@ -262,3 +262,104 @@ foliate-view { flex: 1; min-height: 0; }
 
 /* reader theme is applied on the engine containers via inline styles/CSS vars */
 foliate-view::part(head) { background: transparent; }
+
+/* ---------- v0.3: library toolbar + continue banner ---------- */
+#library-toolbar {
+  display: flex; gap: 8px; padding: 0 16px 10px;
+}
+#library-toolbar[hidden] { display: none; }
+#library-search {
+  flex: 1; min-width: 0; padding: 8px 12px; font-size: 14px;
+  border-radius: 8px; border: 1px solid rgba(128,128,128,.25);
+  background: var(--bg2); color: var(--fg);
+}
+#library-sort {
+  padding: 8px 10px; border-radius: 8px; font-size: 13.5px;
+  border: 1px solid rgba(128,128,128,.25); background: var(--bg2); color: var(--fg);
+}
+
+.continue-card {
+  display: flex; align-items: center; gap: 12px; width: calc(100% - 32px);
+  margin: 0 16px 12px; padding: 10px 14px; text-align: left; cursor: pointer;
+  border: 1px solid rgba(128,128,128,.22); border-radius: 12px;
+  background: var(--bg2); color: var(--fg);
+}
+.continue-card[hidden] { display: none; }
+.continue-cover {
+  flex: none; width: 38px; height: 52px; border-radius: 4px; overflow: hidden;
+  background: var(--card); color: var(--fg-dim);
+  display: flex; align-items: center; justify-content: center; font-weight: 700;
+}
+.continue-cover img { width: 100%; height: 100%; object-fit: cover; }
+.continue-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.continue-info strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.continue-info span { font-size: 12.5px; color: var(--fg-dim); }
+.continue-arrow { flex: none; color: var(--accent); font-size: 18px; }
+
+/* ---------- v0.3: reader feature buttons ---------- */
+#bookmark-btn.marked { color: var(--accent); }
+#listen-btn.playing { color: var(--accent); }
+
+/* ---------- v0.3: text-selection bar ---------- */
+#selection-bar {
+  position: absolute; left: 50%; bottom: calc(64px + var(--safe-bottom)); z-index: 7;
+  transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px;
+  max-width: min(92%, 560px);
+  padding: 8px 12px; border-radius: 12px;
+  background: var(--bg2); border: 1px solid rgba(128,128,128,.25);
+  box-shadow: 0 6px 24px rgba(0,0,0,.35);
+}
+#selection-bar[hidden] { display: none; }
+#selection-text {
+  flex: 1; min-width: 0; font-size: 13px; color: var(--fg-dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-style: italic;
+}
+.selection-actions { display: flex; gap: 6px; flex: none; }
+.btn.small { padding: 6px 10px; font-size: 13px; }
+
+/* ---------- v0.3: search panel ---------- */
+#search-form { display: flex; gap: 8px; padding: 8px 12px 4px; }
+#search-input {
+  flex: 1; min-width: 0; padding: 9px 12px; font-size: 14.5px;
+  border-radius: 8px; border: 1px solid rgba(128,128,128,.25);
+  background: var(--bg2); color: var(--fg);
+}
+#search-status { padding: 4px 16px 0; }
+.search-section h4 {
+  margin: 10px 14px 4px; font-size: 12px; color: var(--fg-dim);
+  text-transform: uppercase; letter-spacing: .04em;
+}
+.search-result {
+  display: block; width: 100%; text-align: left; cursor: pointer;
+  padding: 8px 14px; font-size: 13.5px; line-height: 1.45; color: var(--fg);
+  border: none; background: none; border-radius: 8px;
+}
+.search-result:hover { background: rgba(128,128,128,.14); }
+.search-result mark { background: rgba(255, 207, 51, .35); color: inherit; border-radius: 2px; }
+.search-result span { color: var(--fg-dim); }
+
+/* ---------- v0.3: quotes & bookmarks lists ---------- */
+.quote-row, .bookmark-row {
+  display: flex; flex-direction: column; gap: 4px;
+  margin: 6px 10px; padding: 10px 12px; border-radius: 10px;
+  background: var(--bg); cursor: pointer;
+}
+.quote-row { border-left: 3px solid var(--accent); }
+.quote-row.flash { animation: rowflash 1s ease; }
+@keyframes rowflash { 0%, 60% { background: rgba(255, 207, 51, .25) } 100% { background: var(--bg) } }
+.quote-text { margin: 0; font-size: 13.5px; line-height: 1.5; }
+.quote-note { margin: 0; font-size: 12.5px; color: var(--fg-dim); font-style: italic; }
+.quote-meta, .bookmark-row {
+  flex-direction: row; align-items: center; justify-content: space-between;
+}
+.quote-meta { display: flex; font-size: 12px; color: var(--fg-dim); }
+.bookmark-row span { font-size: 14px; }
+
+/* ---------- small screens (v0.3 additions) ---------- */
+@media (max-width: 600px) {
+  .sheet-tabs button { padding: 9px 8px; font-size: 13.5px; }
+  #library-toolbar { padding: 0 10px 8px; }
+  .continue-card { margin: 0 10px 8px; }
+  #selection-bar { bottom: calc(58px + var(--safe-bottom)); }
+}
