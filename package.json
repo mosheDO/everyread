@@ -1,7 +1,7 @@
 {
   "name": "everyread",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Offline-first web reader for every device — EPUB, PDF, MOBI, FB2, CBZ, TXT",
   "scripts": {
@@ -10,7 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "foliate-js": "^1.0.1",
+    "construct-style-sheets-polyfill": "^3.1.0",
     "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {

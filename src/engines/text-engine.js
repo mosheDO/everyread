@@ -1,6 +1,6 @@
 // Engine for plain text / markdown files. Simple, honest reflowable scroll.
 
-export async function createTextReader({ container, file, fraction = 0, theme, onProgress }) {
+export async function createTextReader({ container, file, fraction = 0, theme, onProgress, onCenterTap }) {
   const text = await file.text()
 
   const scroll = document.createElement('div')
@@ -23,6 +23,23 @@ export async function createTextReader({ container, file, fraction = 0, theme, o
   }
   scroll.addEventListener('scroll', report, { passive: true })
 
+  // taps: edges scroll a page, center toggles immersive mode
+  let sx = 0, sy = 0, st = 0, id = -1
+  scroll.addEventListener('pointerdown', e => {
+    sx = e.clientX; sy = e.clientY; st = Date.now(); id = e.pointerId
+  })
+  scroll.addEventListener('pointerup', e => {
+    if (e.pointerId !== id) return
+    id = -1
+    if (Date.now() - st > 300) return
+    if (Math.hypot(e.clientX - sx, e.clientY - sy) > 12) return
+    const r = scroll.getBoundingClientRect()
+    const x = e.clientX - r.left
+    if (x < r.width * 0.25) scroll.scrollBy({ top: -scroll.clientHeight * 0.9, behavior: 'smooth' })
+    else if (x > r.width * 0.75) scroll.scrollBy({ top: scroll.clientHeight * 0.9, behavior: 'smooth' })
+    else onCenterTap?.()
+  })
+
   // restore position
   requestAnimationFrame(() => {
     const max = scroll.scrollHeight - scroll.clientHeight
@@ -31,18 +48,23 @@ export async function createTextReader({ container, file, fraction = 0, theme, o
   })
 
   return {
+    engineKind: 'text',
     metadata: { title: null, author: null },
     async getCover() { return null },
-    prev: () => { scroll.scrollBy({ top: -scroll.clientHeight * 0.9, behavior: 'smooth' }) },
-    next: () => { scroll.scrollBy({ top: scroll.clientHeight * 0.9, behavior: 'smooth' }) },
+    getTOC() { return null },
+    prev: () => scroll.scrollBy({ top: -scroll.clientHeight * 0.9, behavior: 'smooth' }),
+    next: () => scroll.scrollBy({ top: scroll.clientHeight * 0.9, behavior: 'smooth' }),
     goTo: () => {},
     goToFraction: f => {
       const max = scroll.scrollHeight - scroll.clientHeight
       scroll.scrollTop = f * max
     },
     setTheme: t => { scroll.style.background = t.bg; scroll.style.color = t.fg },
-    zoomIn: () => { scroll.style.fontSize = `${Math.min(28, parseFloat(getComputedStyle(scroll).fontSize) + 1)}px` },
-    zoomOut: () => { scroll.style.fontSize = `${Math.max(12, parseFloat(getComputedStyle(scroll).fontSize) - 1)}px` },
-    destroy: () => { scroll.remove() },
+    adjustFont: delta => {
+      const px = Math.min(28, Math.max(12, parseFloat(getComputedStyle(scroll).fontSize) + delta * 8))
+      scroll.style.fontSize = `${px}px`
+    },
+    fontScale: () => parseFloat(getComputedStyle(scroll).fontSize) / 17,
+    destroy: () => scroll.remove(),
   }
 }

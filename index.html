@@ -14,7 +14,7 @@
       <header class="topbar">
         <h1>Everyread</h1>
         <div class="topbar-actions">
-          <label class="btn primary" for="file-input">+ Add books</label>
+          <label class="btn primary" for="file-input" title="Add books">+ <span class="long">Add books</span></label>
           <input id="file-input" type="file" multiple hidden
                  accept=".epub,.mobi,.azw3,.fb2,.pdf,.cbz,.txt,.md,application/epub+zip" />
           <select id="theme-select" title="Theme">
@@ -38,16 +38,48 @@
 
     <!-- Reader view -->
     <section id="reader-view" hidden>
-      <header class="topbar reader-bar">
-        <button id="back-btn" class="btn" title="Back to library">←</button>
+      <header class="topbar reader-bar" id="reader-topbar">
+        <button id="back-btn" class="btn icon" title="Back to library">←</button>
         <div id="reader-title" class="reader-title"></div>
         <div id="reader-progress" class="reader-progress"></div>
-        <div class="topbar-actions">
-          <button id="zoom-out" class="btn slim" title="Smaller">−</button>
-          <button id="zoom-in" class="btn slim" title="Bigger">+</button>
-        </div>
+        <button id="menu-btn" class="btn icon" title="Contents & settings">☰</button>
       </header>
+
       <main id="reader-container"></main>
+
+      <!-- bottom seek bar -->
+      <div id="seek-bar">
+        <input id="progress-slider" type="range" min="0" max="1000" value="0" step="1"
+               aria-label="Reading position" />
+      </div>
+
+      <!-- reader menu sheet -->
+      <div id="sheet-backdrop" hidden></div>
+      <aside id="reader-sheet" hidden>
+        <nav class="sheet-tabs" id="sheet-tabs">
+          <button data-tab="toc" class="active">Contents</button>
+          <button data-tab="settings">Aa</button>
+        </nav>
+        <div id="sheet-tab-toc" class="sheet-panel"><div id="toc-wrap"></div></div>
+        <div id="sheet-tab-settings" class="sheet-panel" hidden>
+          <div class="setting-row">
+            <span class="setting-label">Text size</span>
+            <div class="stepper">
+              <button id="font-dec" class="btn icon" title="Smaller">A−</button>
+              <button id="font-inc" class="btn icon" title="Larger">A+</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <span class="setting-label">Theme</span>
+            <div class="theme-row" id="reader-theme-row">
+              <button data-theme="light" class="btn">Light</button>
+              <button data-theme="sepia" class="btn">Sepia</button>
+              <button data-theme="dark" class="btn">Dark</button>
+            </div>
+          </div>
+          <p class="hint">Tap the middle of the page to hide the bars; tap again to show them.</p>
+        </div>
+      </aside>
     </section>
   </div>
   <script type="module" src="/src/main.js"></script>

@@ -1,20 +1,73 @@
 // Engine for reflowable formats: EPUB 2/3, MOBI, AZW3/KF8, FB2, CBZ.
 // Powered by foliate-js (MIT) — <foliate-view> custom element.
 
-import { makeBook } from 'foliate-js/view.js'
-import 'foliate-js/view.js' // registers <foliate-view>
+import { makeBook } from '../vendor/foliate-js/view.js'
+import '../vendor/foliate-js/view.js' // registers <foliate-view>
 
 /**
  * Open a book file in a container.
- * Returns an engine handle: { metadata, prev, next, goTo, goToFraction,
- *                             setTheme, destroy }.
+ * Returns an engine handle:
+ *   { metadata, getTOC, prev, next, goTo, goToFraction, setTheme, adjustFont,
+ *     destroy, engineKind: 'foliate' }
  */
-export async function createFoliateReader({ container, file, locator, theme, onRelocate }) {
+export async function createFoliateReader({
+  container, file, locator, theme, fontScale = 1,
+  onRelocate, onCenterTap,
+}) {
   const book = await makeBook(file)
   const view = document.createElement('foliate-view')
   container.append(view)
 
+  // comfortable typography: real page margins on phones and desktop
+  view.renderer?.setAttribute?.('flow', 'paginated')
+  const setAttrs = () => {
+    const r = view.renderer
+    if (!r) return
+    r.setAttribute('flow', 'paginated')
+    r.setAttribute('gap', '40')          // px between columns/pages
+    r.setAttribute('margin', '20')       // px page margin
+    r.setAttribute('max-inline-size', '640') // px — readable line length
+  }
+
+  // ---- tap-to-turn (foliate renders sections in iframes, so taps must be
+  // captured per section document; swipes are left to the paginator) ----
+  // NOTE: each section is laid out as a horizontal COLUMN STRIP — the iframe's
+  // own viewport can be thousands of px wide (8970px on a phone), so plain
+  // clientX-vs-viewport math is wrong. The paginator exposes the visible
+  // window in strip coordinates (`start`/`end`/`size`) — use those.
+  const attachTap = doc => {
+    if (doc.__erTapped) return
+    doc.__erTapped = true
+    let sx = 0, sy = 0, st = 0, id = -1
+    doc.addEventListener('pointerdown', e => {
+      if (!e.isPrimary) return
+      sx = e.clientX; sy = e.clientY; st = Date.now(); id = e.pointerId
+    }, { passive: true })
+    doc.addEventListener('pointerup', e => {
+      if (e.pointerId !== id) return
+      id = -1
+      if (Date.now() - st > 300) return              // long press: ignore
+      if (Math.hypot(e.clientX - sx, e.clientY - sy) > 12) return // swipe: paginator's
+      if (e.target.closest?.('a[href]')) return      // links: view handles them
+      // Zone detection must NOT use clientX: foliate lays each section out
+      // as a column strip, and the doc's clientX accumulates the strip's
+      // scroll offset (a tap at the same visual spot yields different clientX
+      // per page). Instead use screenX — physical pixels, identical in the
+      // section doc and the app document — mapped onto the view's rect.
+      const rect = view.getBoundingClientRect()
+      // screen coords share one physical space across documents:
+      // inner e.screenX = outer window.screenX + visual offset within the view
+      const visualX = e.screenX - window.screenX - rect.left
+      if (visualX < rect.width * 0.25) view.prev()
+      else if (visualX > rect.width * 0.75) view.next()
+      else onCenterTap?.()
+    }, { passive: true })
+  }
+  // register BEFORE open(): the first section may load during init()
+  view.addEventListener('load', ({ detail: { doc } }) => attachTap(doc))
+
   await view.open(book)
+  setAttrs()
   // NOTE: init() must ALWAYS be called — with no lastLocation it falls through
   // to `next()`, which is what creates the internal view and triggers the
   // first render. Skipping it leaves the paginator idle (blank screen).
@@ -23,16 +76,26 @@ export async function createFoliateReader({ container, file, locator, theme, onR
   } catch {
     try { await view.goToFraction(0) } catch { /* book with no renderable sections */ }
   }
+  // safety sweep: attach to the current section's doc. NOTE: the view element
+  // has no getContents() — that API lives on the renderer. Contents can also
+  // register a tick after init resolves, so retry briefly.
+  const sweep = async (tries = 10) => {
+    const cs = view.renderer?.getContents?.() ?? []
+    if (cs.length) { for (const c of cs) c?.doc && attachTap(c.doc); return }
+    if (tries > 0) setTimeout(() => sweep(tries - 1), 200)
+  }
+  sweep()
 
+  // ---- progress ----
   view.addEventListener('relocate', e => {
     const d = e.detail
     // foliate's lastLocation carries a DOM Range (not structured-cloneable);
     // strip it — resolveNavigation restores from `fraction`/`cfi` anyway.
-    const { range, ...locator } = view.lastLocation ?? {}
+    const { range, ...loc } = view.lastLocation ?? {}
     onRelocate?.({
       fraction: d.fraction ?? 0,
-      locator: locator && locator.fraction != null ? locator : null,
-      // human label, e.g. "12 / 340" when the book has page metadata
+      locator: loc && loc.fraction != null ? loc : null,
+      tocHref: d.tocItem?.href ?? null,
       label: d.pageItem
         ? `${d.pageItem.current} / ${d.pageItem.total}`
         : d.section != null && d.sectionTotal != null
@@ -41,16 +104,22 @@ export async function createFoliateReader({ container, file, locator, theme, onR
     })
   })
 
-  const applyTheme = t => {
-    const css = `:root { background: ${t.bg}; color: ${t.fg} }
-      html, body { background: ${t.bg} }
+  // ---- theming + font size ----
+  let currentTheme = theme
+  let currentFontScale = fontScale
+  const applyStyles = () => {
+    const css = `:root { background: ${currentTheme.bg}; color: ${currentTheme.fg} }
+      html { background: ${currentTheme.bg}; color-scheme: ${currentTheme.bg === '#fbf7f0' ? 'light' : 'dark'} }
+      html, body { background: ${currentTheme.bg} }
+      html { font-size: ${Math.round(currentFontScale * 100)}% }
       body { line-height: 1.65; font-kerning: normal; hanging-punctuation: allow-end }
       p { text-align: justify; text-wrap: pretty; hyphens: auto }`
-    try { view.renderer.setStyles?.(css) } catch { /* older API */ }
+    try { view.renderer?.setStyles?.(css) } catch { /* older API */ }
   }
-  applyTheme(theme)
+  applyStyles()
 
   return {
+    engineKind: 'foliate',
     metadata: {
       title: book?.metadata?.title,
       author: Array.isArray(book?.metadata?.author)
@@ -58,11 +127,18 @@ export async function createFoliateReader({ container, file, locator, theme, onR
         : book?.metadata?.author,
     },
     async getCover() { return book?.getCover?.() ?? null },
+    getTOC() { return book?.toc ?? [] },
     prev: () => view.prev(),
     next: () => view.next(),
     goTo: target => view.goTo(target),
     goToFraction: frac => view.goToFraction(frac),
-    setTheme: applyTheme,
+    setTheme: t => { currentTheme = t; applyStyles() },
+    adjustFont: delta => {
+      currentFontScale = Math.min(2.5, Math.max(0.6, currentFontScale + delta))
+      applyStyles()
+      return currentFontScale
+    },
+    fontScale: () => currentFontScale,
     destroy: () => { try { view.destroy?.() } catch {} view.remove() },
   }
 }

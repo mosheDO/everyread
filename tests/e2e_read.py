@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """End-to-end browser test for Everyread.
 
-Covers the full user journey against a running server (default: the vite
-preview server on :4173):
+Run 1 — desktop journey (default viewport):
   import EPUB -> metadata card -> open -> paginated content -> page turns ->
-  close -> progress bar on card -> reopen at saved position -> PDF import &
-  page navigation -> view-switch regression checks at every step.
+  close -> progress bar -> reopen at saved position -> PDF import & nav.
+
+Run 2 — mobile journey (iPhone 13 emulation: 390x844, DPR 3, touch):
+  no horizontal overflow -> tap-edge page turns -> reader menu sheet ->
+  TOC navigation -> font size setting -> immersive toggle -> seek slider.
 
 Usage:  python3 tests/e2e_read.py  [base_url]
 Requires: playwright (pip), chromium installed via `python3 -m playwright install chromium`
@@ -21,22 +23,12 @@ PDF = os.path.join(HERE, 'fixtures', 'test-doc.pdf')
 SHOTS = os.environ.get('EVERYREAD_SHOTS', '/tmp/opencode/readera-work')
 os.makedirs(SHOTS, exist_ok=True)
 
-# JS: collect iframes across ALL open shadow roots (view -> renderer -> iframes)
-DEEP_IFRAMES = """
+FRACTION = """
 () => {
-  const acc = []
-  const walk = root => {
-    if (!root || !root.querySelectorAll) return
-    for (const f of root.querySelectorAll('iframe')) acc.push(f)
-    for (const el of root.querySelectorAll('*'))
-      if (el.shadowRoot) walk(el.shadowRoot)
-  }
-  walk(document)
-  return acc
+  const v = document.querySelector('foliate-view')
+  return v?.lastLocation?.fraction ?? null
 }"""
 
-# JS: read rendered text via foliate's public API (shadow roots are closed,
-# so DOM traversal can't reach the iframes — getContents() can)
 READER_TEXT = """
 () => {
   const v = document.querySelector('foliate-view')
@@ -46,10 +38,12 @@ READER_TEXT = """
   }).join('\\n')
 }"""
 
-FRACTION = """
+CONTENT_FONT = """
 () => {
   const v = document.querySelector('foliate-view')
-  return v?.lastLocation?.fraction ?? null
+  const c = (v?.renderer?.getContents?.() ?? [])[0]
+  if (!c?.doc) return null
+  try { return parseFloat(getComputedStyle(c.doc.body).fontSize) } catch { return null }
 }"""
 
 PASS = []
@@ -60,109 +54,195 @@ def ok(name, cond, extra=''):
     print(f'  ok: {name}' + (f' ({extra})' if extra else ''))
 
 def visible(page, sel):
-    el = page.locator(sel).first
     try:
-        return el.is_visible()
+        return page.locator(sel).first.is_visible()
     except Exception:
         return False
 
+# ---------------------------------------------------------------- run 1: desktop
+def desktop(p):
+    print('[desktop] load app')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    page = browser.new_page(viewport={'width': 1280, 'height': 900})
+    page.set_default_timeout(20000)
+
+    page.goto(BASE, wait_until='networkidle')
+    ok('library visible on load', visible(page, '#library-view'))
+    ok('reader hidden on load (regression: CSS [hidden] fix)', not visible(page, '#reader-view'))
+
+    print('[desktop] import EPUB')
+    page.set_input_files('#file-input', EPUB)
+    page.wait_for_selector('.book-card')
+    title = page.locator('.book-title').first.inner_text()
+    author = page.locator('.book-author').first.inner_text()
+    ok('card title from OPF metadata', title == 'Everyread Test Book', title)
+    ok('card author from OPF metadata', author == 'Test Author', author)
+    page.screenshot(path=f'{SHOTS}/01-library.png')
+
+    print('[desktop] open book')
+    page.locator('.book-card').first.click()
+    page.wait_for_selector('#reader-view:not([hidden])')
+    ok('reader visible after click', visible(page, '#reader-view'))
+    ok('library hidden after click (regression: CSS [hidden] fix)',
+       not visible(page, '#library-view'))
+    page.wait_for_function(
+        "() => document.querySelector('#reader-title')?.textContent?.trim() !== ''")
+    ok('reader title set', page.locator('#reader-title').inner_text() == 'Everyread Test Book')
+
+    print('[desktop] paginated content renders')
+    page.wait_for_function(
+        "() => { const t = (%s)(); return t && t.includes('Chapter 1') }" % READER_TEXT)
+    ok('EPUB chapter text rendered', True)
+    page.wait_for_function("() => (%s)() !== null" % FRACTION)
+    f0 = page.evaluate(FRACTION)
+    ok('relocate fired, fraction reported', f0 is not None and f0 >= 0, f'{f0:.4f}')
+
+    print('[desktop] page turns advance position')
+    for _ in range(3):
+        page.keyboard.press('ArrowRight'); time.sleep(0.4)
+    page.wait_for_function(f"() => (%s)() > {f0}" % FRACTION, timeout=10000)
+    f1 = page.evaluate(FRACTION)
+    ok('ArrowRight advanced the book', f1 > f0, f'{f0:.4f} -> {f1:.4f}')
+    page.screenshot(path=f'{SHOTS}/02-reader-epub.png')
+
+    print('[desktop] close, library shows progress')
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#library-view:not([hidden])')
+    ok('back to library', visible(page, '#library-view'))
+    page.wait_for_function(
+        "() => parseFloat(getComputedStyle(document.querySelector('.progress-fill')).width) > 0")
+    ok('card progress bar shows saved progress', True)
+
+    print('[desktop] reopen restores position')
+    page.locator('.book-card').first.click()
+    page.wait_for_selector('#reader-view:not([hidden])')
+    page.wait_for_function("() => (%s)() !== null" % FRACTION)
+    page.wait_for_function("() => { const t = (%s)(); return t && t.length > 50 }" % READER_TEXT)
+    f2 = page.evaluate(FRACTION)
+    ok('reopened near saved position', f2 >= f0 - 0.02, f'saved {f1:.4f}, restored {f2:.4f}')
+
+    print('[desktop] PDF import + navigation')
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#library-view:not([hidden])')
+    page.set_input_files('#file-input', PDF)
+    page.wait_for_function("() => document.querySelectorAll('.book-card').length >= 2")
+    ok('PDF imported (regression: pdf in import allowlist)', True)
+    page.locator('.book-card').filter(has_text='test-doc').first.click()
+    page.wait_for_selector('#reader-view:not([hidden])')
+    page.wait_for_function(
+        "() => document.querySelector('#reader-title')?.textContent?.includes('test-doc')")
+    ok('PDF card opened', True)
+    page.wait_for_selector('canvas.pdf-page.front')
+    ok('pdf.js rendered a page canvas', True)
+    page.wait_for_function(
+        "() => document.querySelector('#reader-progress')?.textContent?.includes('1 / 2')")
+    ok('PDF progress label "1 / 2"', True)
+    page.keyboard.press('ArrowRight')
+    page.wait_for_function(
+        "() => document.querySelector('#reader-progress')?.textContent?.includes('2 / 2')")
+    ok('ArrowRight turned PDF to page 2', True)
+    page.screenshot(path=f'{SHOTS}/03-reader-pdf.png')
+
+    browser.close()
+    print(f'\nDESKTOP: {len(PASS)} checks passed')
+
+# ---------------------------------------------------------------- run 2: mobile
+def mobile(p):
+    print('\n[mobile] iPhone 13 emulation')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    ctx = browser.new_context(**p.devices['iPhone 13'], locale='en-US')
+    page = ctx.new_page()
+    page.set_default_timeout(20000)
+
+    page.goto(BASE, wait_until='networkidle')
+    overflow = page.evaluate(
+        "() => document.documentElement.scrollWidth - window.innerWidth")
+    ok('no horizontal overflow at 390px (regression)', overflow <= 1, f'{overflow}px')
+
+    print('[mobile] import + open on touch')
+    page.set_input_files('#file-input', EPUB)
+    page.wait_for_selector('.book-card')
+    page.locator('.book-card').first.tap()
+    page.wait_for_selector('#reader-view:not([hidden])')
+    page.wait_for_function("() => (%s)() !== null" % FRACTION)
+    ok('book opens on tap', True)
+    page.screenshot(path=f'{SHOTS}/04-mobile-reader.png')
+
+    print('[mobile] tap-edge page turns (inside iframe content)')
+    f0 = page.evaluate(FRACTION)
+    w, h = 390, 844
+    time.sleep(0.8)  # let the initial anchor settle
+    # advance two taps so a back-step is unambiguous (prev at book start is a
+    # legitimate no-op; single column steps are ~0.015 of the book)
+    page.touchscreen.tap(int(w * 0.92), int(h * 0.5))
+    time.sleep(1.2)
+    page.touchscreen.tap(int(w * 0.92), int(h * 0.5))
+    time.sleep(0.8)
+    page.wait_for_function(f"() => (%s)() > {f0} + 0.005" % FRACTION, timeout=15000)
+    f1 = page.evaluate(FRACTION)
+    ok('right-edge taps turned forward', f1 > f0 + 0.005, f'{f0:.4f} -> {f1:.4f}')
+    page.touchscreen.tap(int(w * 0.08), int(h * 0.5))   # left edge
+    page.wait_for_function(f"() => (%s)() < {f1} - 0.001" % FRACTION, timeout=15000)
+    f2 = page.evaluate(FRACTION)
+    ok('left-edge tap turned back', f2 < f1 - 0.001, f'{f1:.4f} -> {f2:.4f}')
+
+    print('[mobile] reader menu sheet + TOC')
+    page.locator('#menu-btn').tap()
+    page.wait_for_selector('#reader-sheet:not([hidden])')
+    ok('menu sheet opens on tap', visible(page, '#reader-sheet'))
+    page.wait_for_function(
+        "() => document.querySelectorAll('#toc-wrap a').length >= 3")
+    ok('TOC rendered from EPUB nav', True)
+    page.locator('#toc-wrap a', has_text='Chapter 2').first.tap()
+    page.wait_for_function("() => (%s)() > 0.3" % FRACTION, timeout=10000)
+    f2 = page.evaluate(FRACTION)
+    ok('TOC tap navigates to Chapter 2', f2 > 0.3, f'fraction {f2:.4f}')
+    ok('sheet closed after TOC navigation', page.locator('#reader-sheet').is_hidden())
+
+    print('[mobile] font size setting')
+    page.locator('#menu-btn').tap()
+    page.wait_for_selector('#reader-sheet:not([hidden])')
+    page.locator('#sheet-tabs button[data-tab="settings"]').tap()
+    page.wait_for_selector('#sheet-tab-settings:not([hidden])')
+    fs0 = page.evaluate(CONTENT_FONT)
+    page.locator('#font-inc').tap()
+    time.sleep(0.5)
+    fs1 = page.evaluate(CONTENT_FONT)
+    ok('A+ increases content font size', fs1 > fs0, f'{fs0:.1f}px -> {fs1:.1f}px')
+    page.screenshot(path=f'{SHOTS}/05-mobile-settings.png')
+
+    print('[mobile] seek slider')
+    page.locator('#sheet-backdrop').tap()  # close sheet
+    page.wait_for_selector('#reader-sheet[hidden]', state='attached')
+    page.evaluate("""() => {
+        const s = document.querySelector('#progress-slider')
+        s.value = 900
+        s.dispatchEvent(new Event('input', { bubbles: true }))
+    }""")
+    page.wait_for_function(f"() => (%s)() > 0.7" % FRACTION, timeout=10000)
+    f3 = page.evaluate(FRACTION)
+    ok('slider seeks near end of book', f3 > 0.7, f'fraction {f3:.4f}')
+
+    print('[mobile] immersive mode via center tap')
+    page.touchscreen.tap(int(w * 0.5), int(h * 0.5))
+    page.wait_for_selector('#reader-view.immersive')
+    ok('center tap hides the bars', True)
+    page.screenshot(path=f'{SHOTS}/06-mobile-immersive.png')
+    page.touchscreen.tap(int(w * 0.5), int(h * 0.5))
+    page.wait_for_selector('#reader-view:not(.immersive)')
+    ok('center tap brings the bars back', True)
+
+    browser.close()
+    print(f'\nMOBILE: {len(PASS) - pass_before} checks passed')
+
+pass_before = None
 def main():
+    global pass_before
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True, channel='chromium',
-                                    args=['--no-sandbox'])
-        page = browser.new_page(viewport={'width': 1280, 'height': 900})
-        page.set_default_timeout(20000)
-
-        print('[1] load app')
-        page.goto(BASE, wait_until='networkidle')
-        ok('library visible on load', visible(page, '#library-view'))
-        ok('reader hidden on load (regression: CSS [hidden] fix)',
-           not visible(page, '#reader-view'))
-
-        print('[2] import EPUB')
-        page.set_input_files('#file-input', EPUB)
-        page.wait_for_selector('.book-card')
-        title = page.locator('.book-title').first.inner_text()
-        author = page.locator('.book-author').first.inner_text()
-        ok('card title from OPF metadata', title == 'Everyread Test Book', title)
-        ok('card author from OPF metadata', author == 'Test Author', author)
-        page.screenshot(path=f'{SHOTS}/01-library.png')
-
-        print('[3] open book')
-        page.locator('.book-card').first.click()
-        page.wait_for_selector('#reader-view:not([hidden])')
-        ok('reader visible after click', visible(page, '#reader-view'))
-        ok('library hidden after click (regression: CSS [hidden] fix)',
-           not visible(page, '#library-view'))
-        page.wait_for_function(
-            "() => document.querySelector('#reader-title')?.textContent?.trim() !== ''")
-        rt = page.locator('#reader-title').inner_text()
-        ok('reader title set', rt == 'Everyread Test Book', rt)
-
-        print('[4] paginated content renders inside foliate-view')
-        page.wait_for_function(
-            "() => { const t = (%s)(); return t && t.includes('Chapter 1') }" % READER_TEXT,
-            timeout=20000)
-        ok('EPUB chapter text rendered in iframe', True)
-        page.wait_for_function(
-            "() => (%s)() !== null" % FRACTION, timeout=20000)
-        f0 = page.evaluate(FRACTION)
-        ok('relocate fired, fraction reported', f0 is not None and f0 >= 0, f'{f0:.4f}')
-
-        print('[5] page turns advance position')
-        for _ in range(3):
-            page.keyboard.press('ArrowRight')
-            time.sleep(0.4)
-        page.wait_for_function(f"() => (%s)() > {f0}" % FRACTION, timeout=10000)
-        f1 = page.evaluate(FRACTION)
-        ok('ArrowRight advanced the book', f1 > f0, f'{f0:.4f} -> {f1:.4f}')
-        page.screenshot(path=f'{SHOTS}/02-reader-epub.png')
-
-        print('[6] close, library shows progress')
-        page.keyboard.press('Escape')
-        page.wait_for_selector('#library-view:not([hidden])')
-        ok('back to library', visible(page, '#library-view'))
-        page.wait_for_function(
-            "() => document.querySelector('.progress-fill') && "
-            "parseFloat(getComputedStyle(document.querySelector('.progress-fill')).width) > 0")
-        ok('card progress bar shows saved progress', True)
-
-        print('[7] reopen restores position (CFI)')
-        page.locator('.book-card').first.click()
-        page.wait_for_selector('#reader-view:not([hidden])')
-        page.wait_for_function(f"() => (%s)() !== null" % FRACTION, timeout=20000)
-        page.wait_for_function(
-            "() => { const t = (%s)(); return t && t.length > 50 }" % READER_TEXT)
-        f2 = page.evaluate(FRACTION)
-        ok('reopened near saved position', f2 >= f0 - 0.02, f'saved {f1:.4f}, restored {f2:.4f}')
-
-        print('[8] PDF import + navigation')
-        page.keyboard.press('Escape')
-        page.wait_for_selector('#library-view:not([hidden])')
-        page.set_input_files('#file-input', PDF)
-        page.wait_for_function(
-            "() => document.querySelectorAll('.book-card').length >= 2")
-        ok('PDF imported (regression: pdf in import allowlist)', True)
-        cards = page.locator('.book-card')
-        # listBooks() sorts newest-first: the just-imported PDF is the card titled 'test-doc'
-        page.locator('.book-card').filter(has_text='test-doc').first.click()
-        page.wait_for_selector('#reader-view:not([hidden])')
-        page.wait_for_function(
-            "() => document.querySelector('#reader-title')?.textContent?.includes('test-doc')")
-        ok('PDF card opened (title from filename)', True)
-        page.wait_for_selector('canvas.pdf-page')
-        ok('pdf.js rendered a page canvas', True)
-        page.wait_for_function(
-            "() => document.querySelector('#reader-progress')?.textContent?.includes('1 / 2')")
-        ok('PDF progress label "1 / 2"', True)
-        page.keyboard.press('ArrowRight')
-        page.wait_for_function(
-            "() => document.querySelector('#reader-progress')?.textContent?.includes('2 / 2')")
-        ok('ArrowRight turned PDF to page 2', True)
-        page.screenshot(path=f'{SHOTS}/03-reader-pdf.png')
-
-        browser.close()
-    print(f'\\nALL {len(PASS)} CHECKS PASSED')
+        desktop(p)
+        pass_before = len(PASS)
+        mobile(p)
+    print(f'\nALL {len(PASS)} CHECKS PASSED')
 
 if __name__ == '__main__':
     main()
