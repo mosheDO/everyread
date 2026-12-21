@@ -16,7 +16,7 @@ import { Overlayer } from '../vendor/foliate-js/overlayer.js'
  *   doc ready — main re-draws persisted annotations).
  */
 export async function createFoliateReader({
-  container, file, locator, theme, fontScale = 1,
+  container, file, locator, theme, fontScale = 1, pageNumberMode = 'book',
   onRelocate, onCenterTap, onSelection, onAnnotationClick, onOverlayReady,
 }) {
   const book = await makeBook(file)
@@ -191,25 +191,67 @@ export async function createFoliateReader({
   }
   sweep()
 
-  // ---- progress ----
-  view.addEventListener('relocate', e => {
-    const d = e.detail
-    // page numbers: prefer the publisher's page-list; otherwise use the
-    // paginator's real per-section pages (renderer.page is 0-based)
+  // ---- progress + page numbers ----
+  // Modes: 'book' (continuous estimate across the whole book), 'chapter'
+  // (real per-chapter pages), 'off' (no label; main falls back to %).
+  // The book estimate calibrates chars-per-page from the chapter currently
+  // being read; visited chapters use their exact page count.
+  let pnMode = pageNumberMode
+  const sectionChars = new Map() // index -> measured text length
+  const sectionPages = new Map() // index -> exact rendered pages (visited)
+  let lastRelocate = null
+
+  const estimatePages = (i, charsPerPage) =>
+    sectionPages.has(i) ? sectionPages.get(i)
+      : Math.ceil((sectionChars.get(i) ?? 0) / (charsPerPage || 1))
+
+  const bookNumbering = (pg, r) => {
+    const cur = lastRelocate?.section?.current ?? 0
+    const total = lastRelocate?.section?.total ?? 0
+    const curChars = sectionChars.get(cur)
+    // calibration needs the current chapter's real layout + measured text
+    if (!curChars || !r?.pages) return null
+    const charsPerPage = curChars / r.pages
+    if (!isFinite(charsPerPage) || charsPerPage <= 0) return null
+    let before = 0, after = 0
+    for (let i = 0; i < cur; i++) before += estimatePages(i, charsPerPage)
+    for (let i = cur + 1; i < total; i++) after += estimatePages(i, charsPerPage)
+    const bookPage = before + pg
+    const bookTotal = before + r.pages + after
+    if (!bookTotal || bookPage > bookTotal) return null
+    return { bookPage, bookTotal }
+  }
+
+  const emitRelocate = d => {
+    lastRelocate = d
     const r = view.renderer
-    let label = null
-    if (d.pageItem) {
-      label = `Page ${d.pageItem.current} / ${d.pageItem.total}`
-    } else if (r?.pages > 0) {
-      const pg = Math.min(Math.max(r.page + 1, 1), r.pages)
-      label = `p. ${pg} / ${r.pages}`
-      // print the page number in the paginator's footer margin slot
-      // (like a real book, bottom of the page)
-      const foot = r.feet?.[0]
-      if (foot && foot.textContent !== String(pg)) foot.textContent = String(pg)
-    } else if (d.section != null && d.sectionTotal != null) {
-      label = `${d.section + 1} / ${d.sectionTotal}`
+    // remember exact rendered page counts of chapters we've visited
+    if (r?.pages > 0 && d.section?.current != null)
+      sectionPages.set(d.section.current, r.pages)
+    let label = null, footer = ''
+    if (pnMode !== 'off') {
+      const pg = r?.pages > 0 ? Math.min(Math.max(r.page + 1, 1), r.pages) : null
+      if (d.pageItem) {
+        // publisher page-list: exact print-style pages
+        label = `Page ${d.pageItem.current} / ${d.pageItem.total}`
+        footer = String(d.pageItem.current)
+      } else if (pg != null) {
+        const book = pnMode === 'book' ? bookNumbering(pg, r) : null
+        if (book) {
+          label = `p. ${book.bookPage} / ${book.bookTotal}`
+          footer = String(book.bookPage)
+        } else {
+          label = `p. ${pg} / ${r.pages}`
+          footer = String(pg)
+        }
+      } else if (d.section?.current != null) {
+        label = `${d.section.current + 1} / ${d.section.total}`
+      }
     }
+    // print the page number in the paginator's footer margin slot
+    // (bottom of the page, like a real book)
+    const foot = r?.feet?.[0]
+    if (foot && foot.textContent !== footer) foot.textContent = footer
     // foliate's lastLocation carries a DOM Range (not structured-cloneable);
     // strip it — resolveNavigation restores from `fraction`/`cfi` anyway.
     const { range, ...loc } = view.lastLocation ?? {}
@@ -219,7 +261,25 @@ export async function createFoliateReader({
       tocHref: d.tocItem?.href ?? null,
       label,
     })
-  })
+  }
+
+  view.addEventListener('relocate', e => emitRelocate(e.detail))
+
+  // measure every section's text length once, in the background — the
+  // book-wide estimate is calibrated from these. Re-emit afterwards so the
+  // label upgrades from per-chapter to book-wide without a page turn.
+  ;(async () => {
+    const sections = book?.sections ?? []
+    for (let i = 0; i < sections.length; i++) {
+      if (sectionChars.has(i)) continue
+      try {
+        const live = (view.renderer?.getContents?.() ?? []).find(c => c.index === i)
+        const doc = live?.doc ?? await sections[i].createDocument?.()
+        if (doc?.body) sectionChars.set(i, doc.body.textContent.length)
+      } catch { /* unmeasurable section — contributes 0 pages */ }
+    }
+    if (lastRelocate) emitRelocate(lastRelocate)
+  })()
 
   // ---- theming + font size ----
   let currentTheme = theme
@@ -252,6 +312,12 @@ export async function createFoliateReader({
     // jump to a search match and select it on the page
     selectMatch: cfi => view.select(cfi),
     deselect: () => view.deselect(),
+    // page-number mode: 'book' | 'chapter' | 'off' — re-labels immediately
+    setPageNumberMode: mode => {
+      if (pnMode === mode) return
+      pnMode = mode
+      if (lastRelocate) emitRelocate(lastRelocate)
+    },
     // async generator: yields {progress}, {label, subitems:[{cfi, excerpt}]}, 'done'
     search: query => view.search({ query }),
     clearSearch: () => view.clearSearch(),

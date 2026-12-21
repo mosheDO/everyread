@@ -212,9 +212,16 @@ foliate-view { flex: 1; min-height: 0; }
 #reader-sheet[hidden] { display: none !important; }
 @keyframes sheetup { from { transform: translateY(40%); opacity: .4 } to { transform: none; opacity: 1 } }
 @media (min-width: 700px) {
-  #reader-sheet { left: auto; right: 12px; bottom: 66px; width: 380px;
-    border-radius: 12px; animation: none; }
+  /* desktop: dropdown anchored to the top bar, under the ☰ button */
+  #reader-sheet {
+    left: auto; right: 12px; top: 60px; bottom: auto; width: 380px;
+    max-height: calc(100% - 80px);
+    border-radius: 12px;
+    transform-origin: top right;
+    animation: dropdown .16s ease;
+  }
 }
+@keyframes dropdown { from { transform: translateY(-10px); opacity: 0 } to { transform: none; opacity: 1 } }
 
 .sheet-tabs { display: flex; gap: 4px; padding: 10px 14px 0; border-bottom: 1px solid rgba(128,128,128,.16); }
 .sheet-tabs button {

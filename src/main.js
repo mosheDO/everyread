@@ -50,6 +50,25 @@ const SHEET_PANELS = {
 
 const HIGHLIGHT_COLOR = '#ffcf33'
 const QUOTE_COLOR = '#7bb661'
+const pageModeRow = document.getElementById('page-mode-row')
+
+// ---------- page-number mode (per-user setting) ----------
+const PAGE_MODES = ['book', 'chapter', 'off']
+const pageNumberMode = () => {
+  const m = localStorage.getItem('everyread-page-numbers')
+  return PAGE_MODES.includes(m) ? m : 'book'
+}
+pageModeRow.addEventListener('click', e => {
+  const btn = e.target.closest('button[data-page-mode]')
+  if (!btn) return
+  localStorage.setItem('everyread-page-numbers', btn.dataset.pageMode)
+  engine?.setPageNumberMode?.(btn.dataset.pageMode)
+  markActivePageMode()
+})
+function markActivePageMode() {
+  for (const b of pageModeRow.querySelectorAll('button'))
+    b.classList.toggle('active', b.dataset.pageMode === pageNumberMode())
+}
 
 // ---------- themes ----------
 // Full shell palettes + content (book page) colors per theme.
@@ -194,6 +213,7 @@ async function openBook(id) {
     locator: state?.locator ?? null,
     page: state?.page ?? 1,
     fraction: state?.fraction ?? 0,
+    pageNumberMode: pageNumberMode(),
     onRelocate: onPosition,
     onPage: d => {
       lastLabel = d.label ?? null
@@ -745,5 +765,6 @@ document.getElementById('update-reload').addEventListener('click', () => applyUp
 
 applyShellTheme()
 markActiveThemeButton()
+markActivePageMode()
 db.requestPersistence()
 render()
