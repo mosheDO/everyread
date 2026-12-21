@@ -156,6 +156,16 @@ def desktop(p):
        (lambda b: b['y'] < 120 and b['x'] + b['width'] > 1200)(
            page.locator('#reader-sheet').bounding_box()))
     page.click('button[data-tab="settings"]')
+    # deterministic stats tick: a page turn after a >1s pause guarantees the
+    # relocate-triggered tick accumulates a full second (rounds to >= 1)
+    page.keyboard.press('ArrowRight')
+    time.sleep(1.3)
+    page.keyboard.press('ArrowLeft')
+    page.wait_for_timeout(400)
+    stats_secs = page.evaluate(
+        "() => +document.getElementById('reading-time').dataset.seconds")
+    ok('reading time accumulates while reading', stats_secs >= 1, f'{stats_secs}s')
+    page.click('button[data-page-mode="chapter"]')
     page.click('button[data-page-mode="chapter"]')
     page.wait_for_function(
         "() => { const m = /p\\. \\d+ \\/ (\\d+) · \\d+%/.exec("
@@ -260,6 +270,15 @@ def desktop(p):
     page.click('button[data-tab="quotes"]')
     page.wait_for_selector('.quote-row', timeout=5000)
     ok('saved highlight appears in Quotes tab', True)
+    with page.expect_download() as dl_info:
+        page.locator('.quote-export button').click()
+    dl = dl_info.value
+    ok('quotes export downloads a Markdown file',
+       dl.suggested_filename.startswith('everyread-quotes-'), dl.suggested_filename)
+    saved_text = page.locator('.quote-row .quote-text').first.inner_text().strip()
+    export_content = open(dl.path(), encoding='utf-8').read()
+    ok('export file contains the saved highlight', saved_text in export_content,
+       f'{saved_text!r}')
     # persistence: close the book, reopen it, the highlight must still be there
     page.keyboard.press('Escape')   # close sheet
     page.wait_for_timeout(300)
