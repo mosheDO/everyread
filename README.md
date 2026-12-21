@@ -52,6 +52,10 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   on reopen; cards show reading progress bars.
 - **Library**: sort (recent/title/author/progress), live search box, and a
   "continue reading" banner for the most recent unfinished book.
+- **No duplicate imports**: files are fingerprinted (SHA-256 of the content) at
+  import — re-drops and renamed copies of books you already have are skipped
+  with a small notice; different editions import normally. Libraries from
+  before this feature are backfilled in the background.
 - **PDF**: smooth crossfaded page turns with adjacent-page prefetch, pinch zoom,
   fit-page re-layout on resize/rotation.
 
@@ -69,7 +73,7 @@ It works fully offline (books + engines are cached by the service worker).
 
 ## Testing
 
-End-to-end browser suite — **65 checks, three journeys**:
+End-to-end browser suite — **72 checks, four journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → page numbers (seek bar
   + printed footer) → keyboard + mouse-wheel paging → in-book search (results +
@@ -80,9 +84,11 @@ End-to-end browser suite — **65 checks, three journeys**:
 - *mobile* (iPhone 13 emulation, 390×844 touch): no horizontal overflow,
   tap-edge page turns, reader menu sheet, TOC navigation, font-size setting,
   seek slider, immersive toggle
-- *upgrade*: a pre-v0.3 (schema v1) database upgrades to v2 on load, add-books
-  works immediately after, and books persist across a reload — pins the
-  stale-service-worker regression class
+- *upgrade*: a pre-v0.3 (schema v1) database upgrades to v3 on load, legacy
+  books are hash-backfilled, add-books works immediately after, and books
+  persist across a reload — pins the stale-service-worker regression class
+- *duplicates*: re-importing the same file (and identical bytes under a
+  different filename) is skipped with a notice; different files import
 
 **Update resilience:** the service worker uses `skipWaiting` + `clientsClaim`
 (new builds take over after one reload) and the app shows an update toast when

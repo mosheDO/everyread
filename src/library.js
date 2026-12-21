@@ -64,11 +64,19 @@ const SUPPORTED = [...REFLOWABLE, 'pdf', 'txt', 'md']
 
 export async function importFiles(fileList) {
   const { createFoliateReader } = await import('./engines/foliate-engine.js')
+  const seen = new Set() // hashes within this batch
+  const skipped = []
   for (const file of fileList) {
     const ext = (file.name.split('.').pop() || '').toLowerCase()
     const fmt = SUPPORTED.includes(ext) ? ext : null
     if (!fmt) continue
-    let meta = { format: fmt }
+    // duplicate detection: content hash — same bytes are skipped no matter
+    // the filename; also catches repeats inside a single multi-file drop
+    const sha = await db.sha256(await file.arrayBuffer()).catch(() => null)
+    const dup = sha && (seen.has(sha) || await db.findBookByHash(sha).catch(() => null))
+    if (dup) { skipped.push(file.name); continue }
+    if (sha) seen.add(sha)
+    let meta = { format: fmt, sha256: sha }
     let tmp = null
     try {
       // read title/author/cover without fully rendering
@@ -88,6 +96,19 @@ export async function importFiles(fileList) {
     finally { tmp?.remove() }
     await db.addBook(file, meta)
   }
+  if (skipped.length) showDupToast(skipped)
+}
+
+// transient notice: duplicates were skipped during import
+function showDupToast(skipped) {
+  const el = document.getElementById('dup-toast')
+  const msg = el.querySelector('span')
+  msg.textContent = skipped.length === 1
+    ? `Skipped duplicate — already in your library: ${skipped[0]}`
+    : `Skipped ${skipped.length} duplicates — already in your library`
+  el.hidden = false
+  clearTimeout(el.__hideTimer)
+  el.__hideTimer = setTimeout(() => { el.hidden = true }, 4000)
 }
 
 // ---------- toolbar: search + sort ----------

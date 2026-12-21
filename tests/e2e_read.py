@@ -500,10 +500,12 @@ def upgrade(p):
             }
             req.onsuccess = () => {
                 const db = req.result
-                const t = db.transaction(['books', 'state'], 'readwrite')
+                const t = db.transaction(['books', 'files', 'state'], 'readwrite')
                 t.objectStore('books').put({ id: 'old1', title: 'Legacy Book',
                     author: 'Old Author', format: 'txt', size: 1,
                     addedAt: 1, cover: null })
+                t.objectStore('files').put({ id: 'old1',
+                    blob: new Blob(['legacy book content'], { type: 'text/plain' }) })
                 t.objectStore('state').put({ bookId: 'old1', fraction: 0.42,
                     updatedAt: Date.now() })
                 t.oncomplete = () => res()
@@ -518,6 +520,19 @@ def upgrade(p):
     page.wait_for_selector('.book-card', timeout=15000)
     ok('v1 database upgraded, legacy book listed',
        'Legacy Book' in page.locator('.book-card').first.inner_text())
+    # the boot-time backfill must give the pre-hash record its content hash
+    page.wait_for_function("""async () => {
+        const rec = await new Promise(res => {
+            const req = indexedDB.open('everyread')
+            req.onsuccess = () => {
+                const db = req.result
+                const r = db.transaction('books', 'readonly').objectStore('books').get('old1')
+                r.onsuccess = () => { db.close(); res(r.result) }
+            }
+        })
+        return typeof rec?.sha256 === 'string' && rec.sha256.length === 64
+    }""", timeout=15000)
+    ok('legacy books are hash-backfilled for duplicate detection', True)
     version = page.evaluate("""async () => {
         const db = await new Promise((res, rej) => {
             const req = indexedDB.open('everyread')
@@ -528,7 +543,7 @@ def upgrade(p):
         db.close()
         return v
     }""")
-    ok('database now at schema v2', version == 2, f'version {version}')
+    ok('database now at current schema (v3)', version == 3, f'version {version}')
 
     # add books must work immediately after the upgrade (real label + chooser)
     with page.expect_file_chooser() as fc_info:
@@ -548,6 +563,51 @@ def upgrade(p):
     browser.close()
     print(f'UPGRADE: {len(PASS) - pass_before} checks passed')
 
+# ---------------------------------------------------------------- run 4: duplicates
+def duplicates(p):
+    """Re-importing identical content must be skipped — same file, same bytes
+    under a different name — while genuinely different files import normally."""
+    print('\n[duplicates] content-based duplicate skipping')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    page = browser.new_page(viewport={'width': 1280, 'height': 900})
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+
+    page.goto(BASE, wait_until='networkidle')
+    page.set_input_files('#file-input', EPUB)
+    page.wait_for_selector('.book-card', timeout=15000)
+    ok('first import lands', page.locator('.book-card').count() == 1)
+
+    # same file again
+    page.set_input_files('#file-input', EPUB)
+    page.wait_for_timeout(1200)
+    ok('re-importing the same file is skipped',
+       page.locator('.book-card').count() == 1,
+       f'{page.locator(".book-card").count()} cards')
+    ok('duplicate toast explains the skip',
+       'Skipped duplicate' in page.locator('#dup-toast').inner_text(),
+       page.locator('#dup-toast').inner_text())
+
+    # same bytes, different filename
+    with open(EPUB, 'rb') as f:
+        epub_bytes = f.read()
+    page.set_input_files('#file-input', files={
+        'name': 'renamed-copy.epub', 'mimeType': 'application/epub+zip',
+        'buffer': epub_bytes})
+    page.wait_for_timeout(1200)
+    ok('identical content under a different name is skipped',
+       page.locator('.book-card').count() == 1)
+
+    # genuinely different file imports alongside
+    page.set_input_files('#file-input', PDF)
+    page.wait_for_function("() => document.querySelectorAll('.book-card').length >= 2",
+                           timeout=15000)
+    ok('a different file imports normally', True)
+    ok('no page errors during duplicate flow', errors == [], str(errors[:1]))
+
+    browser.close()
+    print(f'DUPLICATES: {len(PASS) - pass_before} checks passed')
+
 pass_before = None
 def main():
     global pass_before
@@ -557,6 +617,8 @@ def main():
         mobile(p)
         pass_before = len(PASS)
         upgrade(p)
+        pass_before = len(PASS)
+        duplicates(p)
     print(f'\nALL {len(PASS)} CHECKS PASSED')
 
 if __name__ == '__main__':
