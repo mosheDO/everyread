@@ -38,6 +38,109 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
   }
   function layout(width, height) { stage.style.width = `${width}px`; stage.style.height = `${height}px` }
 
+  // ---- full-text search: extract per-page text with item geometry (cached).
+  // Item rects are kept in PDF user space and converted to the live viewport
+  // when a match's page is displayed, so highlights track zoom/resize.
+  const textCache = new Map() // page -> { items, offsets, text }
+  async function getPageText(pageNum) {
+    if (textCache.has(pageNum)) return textCache.get(pageNum)
+    const p = await doc.getPage(pageNum)
+    const tc = await p.getTextContent()
+    const items = []
+    const offsets = []
+    let text = ''
+    for (const it of tc.items) {
+      if (!it.str) continue
+      offsets.push(text.length)
+      text += it.str + ' '
+      items.push({ str: it.str, e: it.transform[4], f: it.transform[5],
+                   w: it.width, h: it.height })
+    }
+    const rec = { items, offsets, text }
+    textCache.set(pageNum, rec)
+    return rec
+  }
+
+  // rects (PDF space) covering the match, across item boundaries
+  function matchRects(start, length, offsets, items) {
+    const rects = []
+    const end = start + length
+    let idx = Math.max(0, offsets.findIndex(o => o > start) - 1)
+    while (idx < items.length && offsets[idx] < end) {
+      const it = items[idx]
+      const itemStart = offsets[idx]
+      if (itemStart + it.str.length <= start) { idx++; continue }
+      const sFrac = Math.max(0, (start - itemStart) / it.str.length)
+      const eFrac = Math.min(1, (end - itemStart) / it.str.length)
+      if (eFrac > sFrac)
+        rects.push({ x: it.e + it.w * sFrac, y: it.f, w: it.w * (eFrac - sFrac), h: it.h })
+      idx++
+    }
+    return rects
+  }
+
+  /** Async generator, same shape as foliate's book search:
+   *  yields {progress}, then {label, subitems:[{page, excerpt, rects}]} per
+   *  page with matches. */
+  async function* searchPdf(query) {
+    clearSearchHits()
+    const needle = query.toLowerCase()
+    for (let pn = 1; pn <= total; pn++) {
+      yield { progress: pn / total }
+      const { text, offsets, items } = await getPageText(pn)
+      const hay = text.toLowerCase()
+      const subitems = []
+      let i = hay.indexOf(needle)
+      while (i !== -1) {
+        subitems.push({
+          page: pn,
+          excerpt: {
+            pre: text.slice(Math.max(0, i - 40), i),
+            match: text.slice(i, i + needle.length),
+            post: text.slice(i + needle.length, i + needle.length + 40),
+          },
+          rects: matchRects(i, needle.length, offsets, items),
+        })
+        i = hay.indexOf(needle, i + needle.length)
+      }
+      if (subitems.length) yield { label: `Page ${pn}`, subitems }
+    }
+  }
+
+  function clearSearchHits() {
+    for (const el of stage.querySelectorAll('.pdf-search-hit')) el.remove()
+  }
+
+  // draw the given match's rects on the currently displayed page
+  async function showMatch(m) {
+    clearSearchHits()
+    if (m.page !== current || !m.rects?.length) return
+    const p = await doc.getPage(m.page)
+    const vp1 = p.getViewport({ scale: 1 })
+    const availW = scroll.clientWidth - 24
+    const availH = scroll.clientHeight - 40
+    const fit = availW > 0 && availH > 0
+      ? Math.min(availW / vp1.width, availH / vp1.height) : 1
+    const vp = p.getViewport({ scale: fit * scaleDelta })
+    // apply the viewport transform manually (pdf.js v6 dropped the
+    // convertToViewportRectangle helper): [a,b,c,d,e,f] affine on (x, y)
+    const t = vp.transform
+    const conv = (x, y) => [t[0] * x + t[2] * y + t[4], t[1] * x + t[3] * y + t[5]]
+    for (const r of m.rects) {
+      let [x1, y1] = conv(r.x, r.y)
+      let [x2, y2] = conv(r.x + r.w, r.y + r.h)
+      if (x1 > x2) [x1, x2] = [x2, x1]
+      if (y1 > y2) [y1, y2] = [y2, y1]
+      const div = document.createElement('div')
+      div.className = 'pdf-search-hit'
+      Object.assign(div.style, {
+        left: `${x1}px`, top: `${y1}px`,
+        width: `${x2 - x1}px`, height: `${y2 - y1}px`,
+      })
+      stage.append(div)
+    }
+  }
+
   async function renderPageInto(canvas, pageNum, baseScale) {
     const p = await doc.getPage(pageNum)
     // Fit the ENTIRE page: both dimensions must fit the scroll viewport.
@@ -76,15 +179,20 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
       canvases[front].classList.replace('front', 'back')
       front = back
       current = showPage
+      clearSearchHits() // matches refer to the previous page
       onPage?.({
         page: current, total, fraction: (current - 1) / total,
         label: `${current} / ${total}`,
       })
     } finally {
       rendering = false
-      if (queued != null && queued !== current) {
-        const q = queued; queued = null
-        render(q).catch(() => {})
+      // always drain the queue; re-render only if the page actually differs
+      // (a stale `queued === current` used to linger and hijack the NEXT
+      // render, e.g. jumping to a search result then snapping back)
+      if (queued != null) {
+        const q = queued
+        queued = null
+        if (q !== current) render(q).catch(() => {})
       }
     }
   }
@@ -206,6 +314,12 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
     } catch { return [] }
   }
 
+  // jump to a match's page and highlight it on the rendered canvas
+  async function selectMatchImpl(m) {
+    if (m?.page != null && m.page !== current) await render(m.page).catch(() => {})
+    await showMatch(m)
+  }
+
   await render()
   prefetch()
 
@@ -214,6 +328,10 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
     metadata: { title: doc?._pdfInfo?.Title || null, author: null },
     async getCover() { return null },
     getTOC,
+    // ---- full-text search (same contract as the foliate engine) ----
+    search: query => searchPdf(query),
+    clearSearch: clearSearchHits,
+    selectMatch: selectMatchImpl,
     prev: () => turn(-1),
     next: () => turn(1),
     setPage: n => render(clampPage(n, total)).catch(() => {}),

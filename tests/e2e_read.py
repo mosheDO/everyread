@@ -343,6 +343,27 @@ def desktop(p):
     page.wait_for_function(
         "() => document.querySelector('#reader-progress')?.textContent?.includes('1 / 2')")
     ok('PDF bookmark jump returns to page 1', True)
+
+    print('[desktop] PDF text search')
+    page.click('#menu-btn')
+    page.wait_for_selector('#reader-sheet:not([hidden])')
+    page.click('button[data-tab="search"]')
+    page.fill('#search-input', 'Everyread')
+    page.press('#search-input', 'Enter')
+    page.wait_for_function(
+        "() => /results for/.test(document.querySelector('#search-status').textContent)",
+        timeout=15000)
+    n_pdf_hits = page.locator('.search-result').count()
+    ok('PDF search finds text on both pages', n_pdf_hits >= 2, f'{n_pdf_hits} matches')
+    page.locator('.search-result').last.click()
+    page.wait_for_selector('.pdf-search-hit', timeout=10000)
+    page.wait_for_function(
+        "() => document.querySelector('#reader-progress')?.textContent?.includes('2 / 2')")
+    ok('PDF match jumps to its page and is highlighted', True)
+    page.keyboard.press('ArrowLeft')
+    page.wait_for_timeout(700)
+    ok('highlights clear on page turn',
+       page.locator('.pdf-search-hit').count() == 0)
     page.screenshot(path=f'{SHOTS}/03-reader-pdf.png')
 
     print('[desktop] library: continue banner, sort, search')

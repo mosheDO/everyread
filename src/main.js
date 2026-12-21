@@ -402,7 +402,8 @@ function makeSearchSection(label, subitems) {
   const h = document.createElement('h4')
   h.textContent = label || '§'
   wrap.append(h)
-  for (const { cfi, excerpt } of subitems) {
+  for (const item of subitems) {
+    const { cfi, excerpt } = item
     const row = document.createElement('button')
     row.className = 'search-result'
     const pre = document.createElement('span')
@@ -413,7 +414,7 @@ function makeSearchSection(label, subitems) {
     post.textContent = excerpt.post
     row.append(pre, match, post)
     row.addEventListener('click', () => {
-      engine.selectMatch(cfi)
+      engine.selectMatch(item.cfi ?? item)
       closeSheet()
     })
     wrap.append(row)
