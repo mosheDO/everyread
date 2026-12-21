@@ -287,8 +287,9 @@ async function openBook(id) {
       if (!sel) return hideSelectionBar()
       selectionText.textContent =
         sel.text.length > 90 ? sel.text.slice(0, 90) + '…' : sel.text
-      // dictionary lookup only makes sense for a single word
-      selLookupBtn.hidden = !/^[\p{L}'’-]{2,24}$/u.test(sel.text.trim())
+      // dictionary lookup: the free dictionary is English-only, so only offer
+      // it for Latin-script words — other scripts (Hebrew etc.) would 404
+      selLookupBtn.hidden = !/^[a-zA-Z'’-]{2,24}$/.test(sel.text.trim())
       selectionBar.hidden = false
     },
     onOverlayReady: () => {
@@ -523,12 +524,19 @@ selLookupBtn.addEventListener('click', async () => {
   dictPop.hidden = false
   try {
     const res = await fetch(DICT_API + encodeURIComponent(word))
+    if (res.status === 404) {
+      // the free dictionary is English-only — 404 means "not an English word",
+      // not a connectivity problem
+      dictBody.replaceChildren(el('p', { class: 'dict-error' },
+        `No English definition found for “${word}” — the dictionary covers English words.`))
+      return
+    }
     if (!res.ok) throw new Error(String(res.status))
     const entries = await res.json()
     renderDictEntry(word, entries?.[0])
   } catch {
     dictBody.replaceChildren(el('p', { class: 'dict-error' },
-      'No definition found (the dictionary needs an internet connection).'))
+      'Couldn’t reach the dictionary — check your connection.'))
   }
 })
 
