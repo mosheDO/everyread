@@ -361,6 +361,20 @@ foliate-view::part(head) { background: transparent; }
 .dict-example { margin: 3px 0 6px; color: var(--fg-dim); font-size: 12.5px; font-style: italic; }
 .dict-status, .dict-error { color: var(--fg-dim); font-size: 14px; margin: 4px 0; }
 
+/* ---------- footnote popup ---------- */
+#footnote-pop {
+  position: fixed; inset: 0; z-index: 45;
+}
+#footnote-pop[hidden] { display: none; }
+.footnote-card {
+  position: absolute;
+  background: var(--bg2); border-radius: 12px; padding: 16px 14px 10px;
+  box-shadow: 0 14px 40px rgba(0,0,0,.5);
+  border: 1px solid rgba(128,128,128,.25);
+}
+.footnote-card #footnote-close { position: absolute; top: 4px; right: 6px; z-index: 2; }
+#footnote-body foliate-view { display: block; height: 150px; }
+
 /* ---------- v0.3: search panel ---------- */
 #search-form { display: flex; gap: 8px; padding: 8px 12px 4px; }
 #search-input {

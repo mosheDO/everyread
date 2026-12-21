@@ -23,6 +23,13 @@ PARA = ('<p>{sent} This is paragraph {i} of chapter {n} of the Everyread test bo
         'verified end to end by an automated browser test, and so a human can open '
         'the very same file and see real flowing text instead of a stub.</p>')
 
+# chapter 1 gets a footnote reference (first page) + its footnote body,
+# so the inline footnote-popup feature is covered by the e2e suite
+FOOTNOTE_PARA = ('<p>The reference engine is foliate-js<sup><a epub:type="noteref" '
+                 'href="#fn1" id="ref1">1</a></sup>, rendered inline by Everyread.</p>')
+FOOTNOTE_ASIDE = ('<aside epub:type="footnote" id="fn1"><p>This footnote text is the '
+                  'inline popup payload for the automated browser test.</p></aside>')
+
 SENTENCES = [
     'The quick brown fox jumps over the lazy dog.',
     'Pack my box with five dozen liquor jugs.',
@@ -34,7 +41,8 @@ SENTENCES = [
 def chapter(n, count=12):
     paras = '\n'.join(PARA.format(sent=SENTENCES[i % len(SENTENCES)], i=i + 1, n=n)
                       for i in range(count))
-    return CHAPTER.format(n=n, paragraphs=paras)
+    extra = (FOOTNOTE_PARA + '\n' + FOOTNOTE_ASIDE + '\n') if n == 1 else ''
+    return CHAPTER.format(n=n, paragraphs=extra + paras)
 
 chapters = [chapter(i) for i in range(1, 4)]
 

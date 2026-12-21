@@ -46,9 +46,17 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   `1 / 2 · 50%`.
 - **Reader menu**: drops from the top bar under the ☰ button on desktop;
   bottom sheet on phones. Tabs: Contents · Search · Quotes · Marks · Aa.
+- **Footnote popups** (EPUB/MOBI/FB2): tapping a footnote reference shows the
+  note in a popup next to it instead of navigating away — themed like the page,
+  scrollable, click outside to close.
+- **Dictionary**: select a single word → **Look up** shows definitions,
+  phonetics and examples (free English dictionary; needs a connection).
 - **Quotes & highlights** (EPUB/MOBI/FB2): select text → **Highlight** or
   **Quote** (with a note). Stored in IndexedDB, re-drawn on every reopen,
-  listed in the menu with jump/remove.
+  listed in the menu with jump/remove — and **Export Markdown** downloads
+  everything as a dated .md file.
+- **Reading stats**: per-book reading time (visible in the Aa tab) —
+  accumulates while you read, skips hidden-tab time, saved with your progress.
 - **Bookmarks** (all formats): ☆ in the toolbar bookmarks the current page
   (CFI for EPUB, page number for PDF, position for TXT); jump back from the
   Marks tab.
@@ -86,14 +94,15 @@ the service worker resolve under the Pages path prefix.
 
 ## Testing
 
-End-to-end browser suite — **72 checks, four journeys**:
+End-to-end browser suite — **84 checks, four journeys**:
 
-- *desktop* (1280×900): import EPUB → metadata → render → page numbers (seek bar
-  + printed footer) → keyboard + mouse-wheel paging → in-book search (results +
-  match jump) → bookmarks (save, list, jump) → highlight save + persistence
-  across reopen → read-aloud state → close/reopen with position restore → PDF
-  import, navigation & bookmarks → library sort, search box, continue-reading
-  banner
+- *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
+  page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
+  in-book search (results + match jump) → bookmarks (save, list, jump) →
+  dictionary lookup (stubbed API) → highlight save + Markdown export +
+  persistence across reopen → reading-time stats → read-aloud state →
+  close/reopen with position restore → PDF import, navigation, bookmarks &
+  text search → library sort, search box, continue-reading banner
 - *mobile* (iPhone 13 emulation, 390×844 touch): no horizontal overflow,
   tap-edge page turns, reader menu sheet, TOC navigation, font-size setting,
   seek slider, immersive toggle
@@ -148,12 +157,17 @@ zero server storage cost.)
 - [x] Phase 2 — mobile & reader UX: responsive shell (safe areas), tap zones,
       TOC sheet, in-reader settings (font size/theme), seek bar, immersive
       mode, smooth PDF turns; foliate-js vendored + patched (see VENDORED.md)
-- [x] v0.3 — power reader: full-text search, quotes/highlights (foliate
-      overlayer), bookmarks, read-aloud TTS (Web Speech API), library
-      sort/search + continue-reading banner, single-page layout on all
-      screens, fit-page PDF scaling, mouse-wheel page turns
-- [ ] Phase 2c — PDF text search (pdf.js find controller), Drive/Dropbox sync
-      of reading state, DOCX/DjVu formats
+- [x] v0.3 — power reader: full-text search (EPUB *and* PDF), quotes/
+      highlights + Markdown export, bookmarks, read-aloud TTS, footnote
+      popups, dictionary lookup, reading-time stats, library sort/search +
+      continue-reading banner, single-page layout on all screens, fit-page
+      PDF scaling, mouse-wheel page turns, duplicate-proof imports, PWA
+      update resilience
+- [ ] Phase 2c — Drive sync + cloud TTS (premium, one-time purchase, tied to
+      your Google account): full library backup to the user's own Drive,
+      restore on any device, multilingual natural voices. Client-only Drive
+      access (zero server storage); the license backend is the only server
+      piece (small worker or merchant-of-record)
 - [ ] Phase 3 — business: OAuth accounts, Stripe subscriptions, JWT entitlement
       licensing, Tauri desktop shell
 
