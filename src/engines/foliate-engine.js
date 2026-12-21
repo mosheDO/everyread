@@ -366,6 +366,9 @@ export async function createFoliateReader({
       cfi: view.lastLocation?.cfi ?? null,
       fraction: view.lastLocation?.fraction ?? 0,
     }),
+    // the book's declared language (BCP-47-ish, e.g. 'en') — source hint
+    // for translation; null when unknown
+    getLanguage: () => view.language?.canonical ?? null,
     // ---- TTS (reflowable formats only) ----
     initTTS: () => view.initTTS(),
     getTTS: () => view.tts ?? null,

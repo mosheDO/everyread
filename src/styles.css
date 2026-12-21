@@ -360,6 +360,10 @@ foliate-view::part(head) { background: transparent; }
 .dict-defs { margin: 0; padding-inline-start: 20px; font-size: 14px; line-height: 1.5; }
 .dict-example { margin: 3px 0 6px; color: var(--fg-dim); font-size: 12.5px; font-style: italic; }
 .dict-status, .dict-error { color: var(--fg-dim); font-size: 14px; margin: 4px 0; }
+.translate-source { color: var(--fg-dim); font-style: italic; font-size: 13.5px;
+  margin: 6px 0 2px; }
+.translate-result { font-size: 16px; margin: 2px 0 8px; line-height: 1.5; }
+.dict-note { color: var(--fg-dim); font-size: 11px; margin: 10px 0 0; opacity: .8; }
 
 /* ---------- footnote popup ---------- */
 #footnote-pop {

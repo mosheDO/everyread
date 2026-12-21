@@ -51,6 +51,11 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   scrollable, click outside to close.
 - **Dictionary**: select a single word → **Look up** shows definitions,
   phonetics and examples (free English dictionary; needs a connection).
+- **Translate**: select any text — word, phrase, or sentence, any language —
+  → **Translate** shows the translation with its language pair. Target
+  language configurable (Aa tab; defaults to your browser language), free
+  client-side service, 300-character selections. A small note in the popup
+  reminds that only the selected text is sent.
 - **Quotes & highlights** (EPUB/MOBI/FB2): select text → **Highlight** or
   **Quote** (with a note). Stored in IndexedDB, re-drawn on every reopen,
   listed in the menu with jump/remove — and **Export Markdown** downloads
@@ -94,7 +99,7 @@ the service worker resolve under the Pages path prefix.
 
 ## Testing
 
-End-to-end browser suite — **84 checks, four journeys**:
+End-to-end browser suite — **87 checks, four journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
