@@ -73,8 +73,51 @@ export async function createFoliateReader({
       else onCenterTap?.()
     }, { passive: true })
   }
+  // ---- wheel-to-turn: same iframe caveat as taps — attach per section doc.
+  // Deltas accumulate to a threshold, then a short lock swallows trackpad
+  // momentum so one gesture = one page turn.
+  const attachWheel = (doc, target) => {
+    if (target.__erWheeled) return
+    target.__erWheeled = true
+    let accum = 0, lockUntil = 0, dir = 0
+    // foliate's paginator holds a brief navigation lock (page scroll + a
+    // 100ms settle); a turn requested in that window is silently DROPPED.
+    // An immediate wheel reversal lands exactly there, so verify the turn
+    // took effect and retry briefly if it didn't.
+    const turnWithRetry = (d, tries = 4) => {
+      const before = view.lastLocation?.fraction
+      Promise.resolve(d > 0 ? view.next() : view.prev())
+        .catch(() => {})
+        .then(() => {
+          if (tries > 0 && view.lastLocation?.fraction === before)
+            setTimeout(() => turnWithRetry(d, tries - 1), 150)
+        })
+    }
+    doc.addEventListener('wheel', e => {
+      if (e.ctrlKey) return                        // browser pinch/ctrl+zoom
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return // horizontal: ignore
+      e.preventDefault()
+      const now = Date.now()
+      if (now < lockUntil) {
+        // swallow same-direction trackpad momentum, but let a REVERSED
+        // gesture turn back immediately (don't eat the reader's input)
+        if ((e.deltaY > 0 ? 1 : -1) === dir) return
+        accum = 0
+      }
+      accum += e.deltaY
+      if (Math.abs(accum) < 60) return
+      dir = accum > 0 ? 1 : -1
+      turnWithRetry(dir)
+      accum = 0
+      lockUntil = now + 250
+    }, { passive: false })
+  }
   // register BEFORE open(): the first section may load during init()
-  view.addEventListener('load', ({ detail: { doc } }) => attachTap(doc))
+  view.addEventListener('load', ({ detail: { doc } }) => {
+    attachTap(doc)
+    attachWheel(doc, doc)
+  })
+  attachWheel(view.ownerDocument, view) // wheel outside iframes (blank spots)
 
   await view.open(book)
   setAttrs()
@@ -91,7 +134,14 @@ export async function createFoliateReader({
   // register a tick after init resolves, so retry briefly.
   const sweep = async (tries = 10) => {
     const cs = view.renderer?.getContents?.() ?? []
-    if (cs.length) { for (const c of cs) c?.doc && attachTap(c.doc); return }
+    if (cs.length) {
+      for (const c of cs) {
+        if (!c?.doc) continue
+        attachTap(c.doc)
+        attachWheel(c.doc, c.doc)
+      }
+      return
+    }
     if (tries > 0) setTimeout(() => sweep(tries - 1), 200)
   }
   sweep()

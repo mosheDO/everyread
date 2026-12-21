@@ -156,6 +156,27 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
     }
   })
 
+  // ---- mouse wheel: turn pages (pan natively when zoomed in instead) ----
+  let wheelAccum = 0, wheelLock = 0, wheelDir = 0
+  scroll.addEventListener('wheel', e => {
+    if (e.ctrlKey) return                         // browser ctrl/pinch zoom
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return // horizontal: ignore
+    if (scroll.scrollHeight > scroll.clientHeight + 4) return // zoomed: pan
+    e.preventDefault()
+    const now = performance.now()
+    if (now < wheelLock) {
+      // swallow same-direction momentum; honor an immediate reversal
+      if ((e.deltaY > 0 ? 1 : -1) === wheelDir) return
+      wheelAccum = 0
+    }
+    wheelAccum += e.deltaY
+    if (Math.abs(wheelAccum) < 50) return
+    wheelDir = wheelAccum > 0 ? 1 : -1
+    turn(wheelDir)
+    wheelAccum = 0
+    wheelLock = now + 250
+  }, { passive: false })
+
   const turn = dir => {
     const target = clampPage(current + dir, total)
     if (target === current) return

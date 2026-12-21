@@ -126,6 +126,17 @@ def desktop(p):
     ok('ArrowRight advanced the book', f1 > f0, f'{f0:.4f} -> {f1:.4f}')
     page.screenshot(path=f'{SHOTS}/02-reader-epub.png')
 
+    print('[desktop] mouse wheel page turns')
+    page.mouse.move(640, 400)
+    page.mouse.wheel(0, 240)
+    page.wait_for_function(f"() => (%s)() > {f1}" % FRACTION, timeout=10000)
+    fw = page.evaluate(FRACTION)
+    ok('wheel down advanced the book', fw > f1, f'{f1:.4f} -> {fw:.4f}')
+    page.mouse.wheel(0, -240)
+    page.wait_for_function(f"() => (%s)() < {fw}" % FRACTION, timeout=10000)
+    fb = page.evaluate(FRACTION)
+    ok('wheel up turned back', fb < fw, f'{fw:.4f} -> {fb:.4f}')
+
     print('[desktop] close, library shows progress')
     page.keyboard.press('Escape')
     page.wait_for_selector('#library-view:not([hidden])')
@@ -162,6 +173,11 @@ def desktop(p):
     page.wait_for_function(
         "() => document.querySelector('#reader-progress')?.textContent?.includes('2 / 2')")
     ok('ArrowRight turned PDF to page 2', True)
+    page.mouse.move(640, 400)
+    page.mouse.wheel(0, -240)
+    page.wait_for_function(
+        "() => document.querySelector('#reader-progress')?.textContent?.includes('1 / 2')")
+    ok('wheel up turned PDF back to page 1', True)
     page.screenshot(path=f'{SHOTS}/03-reader-pdf.png')
 
     browser.close()
