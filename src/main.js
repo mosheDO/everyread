@@ -5,6 +5,10 @@ import './styles.css'
 import { registerSW } from 'virtual:pwa-register'
 import * as db from './db.js'
 import { initLibrary, render } from './library.js'
+import { requestToken, getUserEmail } from './drive.js'
+import { backupToDrive, restoreFromDrive } from './sync.js'
+import * as googleConfig from './config.js'
+import { isPremium } from './premium.js'
 
 const libraryView = document.getElementById('library-view')
 const readerView = document.getElementById('reader-view')
@@ -1000,6 +1004,102 @@ slider.addEventListener('input', () => {
   }, 120)
 })
 
+// ---------- Drive sync (premium preview) ----------
+const syncBtn = document.getElementById('sync-btn')
+const syncModal = document.getElementById('sync-modal')
+const syncCloseBtn = document.getElementById('sync-close')
+const syncSignedOut = document.getElementById('sync-signed-out')
+const syncSignedIn = document.getElementById('sync-signed-in')
+const syncSigninBtn = document.getElementById('sync-signin')
+const syncSignoutBtn = document.getElementById('sync-signout')
+const syncBackupBtn = document.getElementById('sync-backup')
+const syncRestoreBtn = document.getElementById('sync-restore')
+const syncEmailEl = document.getElementById('sync-email')
+const syncStatusEl = document.getElementById('sync-status')
+const syncLastEl = document.getElementById('sync-last')
+
+syncBtn.addEventListener('click', () => {
+  syncModal.hidden = false
+  refreshSyncUI()
+})
+syncCloseBtn.addEventListener('click', () => { syncModal.hidden = true })
+syncModal.addEventListener('click', e => { if (e.target === syncModal) syncModal.hidden = true })
+
+function refreshSyncUI() {
+  const { isGoogleConfigured } = googleConfig
+  const email = localStorage.getItem('everyread-drive-email')
+  const signedIn = !!email
+  syncSignedOut.hidden = signedIn
+  syncSignedIn.hidden = !signedIn
+  if (signedIn) syncEmailEl.textContent = email
+  syncStatusEl.textContent = ''
+  if (!isGoogleConfigured()) {
+    syncStatusEl.textContent =
+      'Sync preview — add your Google OAuth client ID to enable sign-in (see README).'
+  }
+  const last = localStorage.getItem('everyread-last-sync')
+  syncLastEl.textContent = last
+    ? `Last sync: ${new Date(+last).toLocaleString()}`
+    : ''
+}
+
+// silent refresh while the user has a live Google session; interactive otherwise
+const ensureToken = async () => {
+  try { return await requestToken(false) }
+  catch { return await requestToken(true) }
+}
+
+syncSigninBtn.addEventListener('click', async () => {
+  syncStatusEl.textContent = 'Signing in…'
+  try {
+    const token = await ensureToken()
+    const email = await getUserEmail(token)
+    localStorage.setItem('everyread-drive-email', email ?? 'Signed in')
+    refreshSyncUI()
+  } catch (e) {
+    syncStatusEl.textContent = `Sign-in failed: ${e?.message ?? e}`
+  }
+})
+
+syncSignoutBtn.addEventListener('click', () => {
+  localStorage.removeItem('everyread-drive-email')
+  refreshSyncUI()
+})
+
+syncBackupBtn.addEventListener('click', async () => {
+  try {
+    syncStatusEl.textContent = 'Backing up…'
+    const n = await backupToDrive(await ensureToken(), {
+      onProgress: p => { syncStatusEl.textContent =
+        `Backing up ${p.done}/${p.total} — ${p.label}` },
+    })
+    syncStatusEl.textContent = `Backed up ${n} book${n === 1 ? '' : 's'} ✓`
+    refreshLastSync()
+  } catch (e) {
+    syncStatusEl.textContent = `Backup failed: ${e?.message ?? e}`
+  }
+})
+
+syncRestoreBtn.addEventListener('click', async () => {
+  try {
+    syncStatusEl.textContent = 'Reading backup…'
+    const n = await restoreFromDrive(await ensureToken(), {
+      onProgress: p => { syncStatusEl.textContent =
+        `Downloading ${p.done}/${p.total} — ${p.label}` },
+    })
+    await render()
+    syncStatusEl.textContent = `Restored ${n} book${n === 1 ? '' : 's'} ✓`
+    refreshLastSync()
+  } catch (e) {
+    syncStatusEl.textContent = `Restore failed: ${e?.message ?? e}`
+  }
+})
+
+function refreshLastSync() {
+  const last = localStorage.getItem('everyread-last-sync')
+  syncLastEl.textContent = last ? `Last sync: ${new Date(+last).toLocaleString()}` : ''
+}
+
 // ---------- boot ----------
 
 // ---------- PWA update handling ----------
@@ -1024,6 +1124,7 @@ markActiveThemeButton()
 markActivePageMode()
 db.requestPersistence()
 render()
+syncBtn.hidden = !isPremium() // premium preview: visible to all until licensing lands
 // one-time: give pre-hash library records their content hashes so duplicate
 // detection covers books imported before this feature existed
 db.backfillHashes().catch(() => {})

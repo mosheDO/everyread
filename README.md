@@ -71,6 +71,14 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   on reopen; cards show reading progress bars.
 - **Library**: sort (recent/title/author/progress), live search box, and a
   "continue reading" banner for the most recent unfinished book.
+- **Drive sync** *(premium preview)*: sign in with Google and back your whole
+  library up to **your own Google Drive** — a visible "Everyread" folder with
+  the book files plus a snapshot of positions, highlights, bookmarks and
+  reading stats. Sign in on any other device and **Restore from Drive**
+  rebuilds the library (content-hash dedupe means nothing ever duplicates).
+  Client-only: the app talks straight to Drive (`drive.file` scope — it can
+  only touch files it created); nothing is stored on any server of ours.
+  Needs a Google OAuth client ID — see *Deploy & sync setup* below.
 - **No duplicate imports**: files are fingerprinted (SHA-256 of the content) at
   import — re-drops and renamed copies of books you already have are skipped
   with a small notice; different editions import normally. Libraries from
@@ -97,9 +105,24 @@ additionally publish `dist/` to GitHub Pages (`.github/workflows/ci.yml`).
 The app is built with `base: '/everyread/'` so all assets, the manifest and
 the service worker resolve under the Pages path prefix.
 
+## Deploy & sync setup
+
+The app deploys itself via CI (see above). To enable **Drive sync** for real
+users (the e2e suite stubs Google, so CI works without this):
+
+1. [Google Cloud Console](https://console.cloud.google.com) → create a project
+2. Enable the **Google Drive API** for it
+3. Configure the **OAuth consent screen** (External; add yourself as a test
+   user while in testing mode)
+4. Create an **OAuth Client ID** (Web application) with authorized JavaScript
+   origins: your dev URLs and the deployed origin
+5. Put the client ID in a `.env` file at the repo root:
+   `VITE_GOOGLE_CLIENT_ID=...` (public by design — it's a front-end client,
+   no secret). The sync button then appears in the library toolbar.
+
 ## Testing
 
-End-to-end browser suite — **87 checks, four journeys**:
+End-to-end browser suite — **96 checks, five journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -116,6 +139,9 @@ End-to-end browser suite — **87 checks, four journeys**:
   persist across a reload — pins the stale-service-worker regression class
 - *duplicates*: re-importing the same file (and identical bytes under a
   different filename) is skipped with a notice; different files import
+- *sync*: a stubbed Google sign-in + fake in-memory Drive prove the full
+  round-trip — back up the library, wipe the device, restore it with
+  reading positions intact
 
 **Update resilience:** the service worker uses `skipWaiting` + `clientsClaim`
 (new builds take over after one reload) and the app shows an update toast when

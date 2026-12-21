@@ -17,6 +17,7 @@
           <label class="btn primary" for="file-input" title="Add books">+ <span class="long">Add books</span></label>
           <input id="file-input" type="file" multiple hidden
                  accept=".epub,.mobi,.azw3,.fb2,.pdf,.cbz,.txt,.md,application/epub+zip" />
+          <button id="sync-btn" class="btn icon" title="Sync with Google Drive" hidden>⇅</button>
           <select id="theme-select" title="Theme">
             <option value="light">Light</option>
             <option value="sepia">Sepia</option>
@@ -154,6 +155,30 @@
         </div>
       </aside>
     </section>
+
+    <!-- Drive sync modal -->
+    <div id="sync-modal" hidden>
+      <div class="sync-card">
+        <button id="sync-close" class="btn icon small" title="Close">×</button>
+        <h3>Drive sync</h3>
+        <p class="sync-sub">Your books back up to <b>your own Google Drive</b>
+          — a visible “Everyread” folder. Nothing is stored on any server of ours,
+          and the app can only touch files it created.</p>
+        <div id="sync-signed-out">
+          <button id="sync-signin" class="btn primary">Sign in with Google</button>
+        </div>
+        <div id="sync-signed-in" hidden>
+          <p id="sync-email" class="sync-email"></p>
+          <div class="sync-actions">
+            <button id="sync-backup" class="btn primary">Back up now</button>
+            <button id="sync-restore" class="btn">Restore from Drive</button>
+          </div>
+          <button id="sync-signout" class="btn small">Sign out</button>
+        </div>
+        <p id="sync-status" class="sync-status"></p>
+        <p id="sync-last" class="sync-status"></p>
+      </div>
+    </div>
 
     <!-- update toast: shown when a new build is waiting behind the service worker -->
     <div id="update-toast" hidden>

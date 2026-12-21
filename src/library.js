@@ -62,7 +62,9 @@ export function initLibrary({ onOpen }) {
 const REFLOWABLE = ['epub', 'mobi', 'azw3', 'fb2', 'cbz'] // foliate-js formats
 const SUPPORTED = [...REFLOWABLE, 'pdf', 'txt', 'md']
 
-export async function importFiles(fileList) {
+/** Import book files (dedup by content hash). `silent` skips the
+ *  duplicates toast (used by Drive restore, where skipping is expected). */
+export async function importFiles(fileList, { silent = false } = {}) {
   const { createFoliateReader } = await import('./engines/foliate-engine.js')
   const seen = new Set() // hashes within this batch
   const skipped = []
@@ -96,7 +98,7 @@ export async function importFiles(fileList) {
     finally { tmp?.remove() }
     await db.addBook(file, meta)
   }
-  if (skipped.length) showDupToast(skipped)
+  if (skipped.length && !silent) showDupToast(skipped)
 }
 
 // transient notice: duplicates were skipped during import
