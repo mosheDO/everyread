@@ -189,11 +189,19 @@ async function openBook(id) {
     }, 400)
   }
 
+  // top bar: page label (or %); seek readout: pages + percentage together
+  const setReadouts = (label, fraction) => {
+    const pct = `${Math.round((fraction ?? 0) * 100)}%`
+    readerProgress.textContent = label ?? pct
+    seekLabel.textContent = !label || label.endsWith('%')
+      ? (label ?? pct)
+      : `${label} · ${pct}`
+  }
+
   const onPosition = d => {
     lastLabel = d.label ?? null
     lastFraction = d.fraction ?? 0
-    readerProgress.textContent = d.label ?? `${Math.round((d.fraction ?? 0) * 100)}%`
-    seekLabel.textContent = d.label ?? ''
+    setReadouts(d.label, d.fraction)
     if (!sliderDragging) slider.value = Math.round((d.fraction ?? 0) * 1000)
     if (d.tocHref && tocView?.setCurrentHref) {
       try { tocView.setCurrentHref(d.tocHref) } catch { /* between sections */ }
@@ -218,8 +226,7 @@ async function openBook(id) {
     onPage: d => {
       lastLabel = d.label ?? null
       lastFraction = d.fraction ?? 0
-      readerProgress.textContent = d.label ?? ''
-      seekLabel.textContent = d.label ?? ''
+      setReadouts(d.label, d.fraction)
       if (!sliderDragging) slider.value = Math.round((d.fraction ?? 0) * 1000)
       persist({ fraction: d.fraction ?? 0, page: d.page ?? null, locator: null })
       refreshBookmarkIcon()
@@ -227,8 +234,7 @@ async function openBook(id) {
     onProgress: d => {
       lastLabel = d.label ?? null
       lastFraction = d.fraction ?? 0
-      readerProgress.textContent = d.label ?? `${Math.round((d.fraction ?? 0) * 100)}%`
-      seekLabel.textContent = d.label ?? `${Math.round((d.fraction ?? 0) * 100)}%`
+      setReadouts(d.label, d.fraction)
       if (!sliderDragging) slider.value = Math.round((d.fraction ?? 0) * 1000)
       persist({ fraction: d.fraction ?? 0 })
       refreshBookmarkIcon()

@@ -121,7 +121,7 @@ def desktop(p):
     print('[desktop] page numbers (book-wide by default)')
     # book mode: the total must exceed any single chapter's page count (~3)
     page.wait_for_function(
-        "() => { const m = /p\\. \\d+ \\/ (\\d+)/.exec("
+        "() => { const m = /p\\. \\d+ \\/ (\\d+) · \\d+%/.exec("
         "document.querySelector('#seek-label').textContent);"
         " return m && +m[1] >= 7 }", timeout=15000)
     seek_txt = page.locator('#seek-label').inner_text()
@@ -158,7 +158,7 @@ def desktop(p):
     page.click('button[data-tab="settings"]')
     page.click('button[data-page-mode="chapter"]')
     page.wait_for_function(
-        "() => { const m = /p\\. \\d+ \\/ (\\d+)/.exec("
+        "() => { const m = /p\\. \\d+ \\/ (\\d+) · \\d+%/.exec("
         "document.querySelector('#seek-label').textContent);"
         " return m && +m[1] < 7 }", timeout=10000)
     ok('chapter mode shows per-chapter totals',
@@ -166,9 +166,9 @@ def desktop(p):
     page.click('button[data-page-mode="off"]')
     page.wait_for_function(
         "() => /%/.test(document.querySelector('#reader-progress').textContent)"
-        " && document.querySelector('#seek-label').textContent === ''", timeout=10000)
+        " && /%/.test(document.querySelector('#seek-label').textContent)", timeout=10000)
     ok('off mode falls back to a percentage', True,
-       page.locator('#reader-progress').inner_text())
+       page.locator('#seek-label').inner_text())
     page.click('button[data-page-mode="book"]')
     page.keyboard.press('Escape')   # close sheet
     # return to mid-book so the rest of the journey has room to page forward
@@ -317,8 +317,9 @@ def desktop(p):
     page.wait_for_function(
         "() => document.querySelector('#reader-progress')?.textContent?.includes('1 / 2')")
     ok('PDF progress label "1 / 2"', True)
-    ok('PDF page numbers in the seek bar', page.locator('#seek-label').inner_text().strip() == '1 / 2',
-       page.locator('#seek-label').inner_text())
+    pdf_seek = page.locator('#seek-label').inner_text()
+    ok('PDF seek bar shows page + percentage',
+       '1 / 2' in pdf_seek and '%' in pdf_seek, pdf_seek)
     page.keyboard.press('ArrowRight')
     page.wait_for_function(
         "() => document.querySelector('#reader-progress')?.textContent?.includes('2 / 2')")
