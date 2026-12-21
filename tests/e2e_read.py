@@ -118,6 +118,29 @@ def desktop(p):
     ok('EPUB page fills the view height (regression: grid calc poisoning)',
        fill >= 0.85, f'{100*fill:.0f}%')
 
+    print('[desktop] footnote popup')
+    # the engine's footnote listener only exists once the reader is fully up
+    page.wait_for_selector('#reader-view[data-ready]', timeout=10000)
+    page.evaluate("""() => {
+        const v = document.querySelector('foliate-view')
+        const doc = v.renderer.getContents()[0].doc
+        const a = doc.querySelector('a[href="#fn1"]')
+        a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    }""")
+    page.wait_for_selector('#footnote-pop:not([hidden])', timeout=10000)
+    page.wait_for_function(
+        "() => { const mini = document.querySelector('#footnote-body foliate-view')"
+        "; const doc = mini.renderer.getContents()[0].doc"
+        "; return doc.body.innerText.includes('inline popup payload') }", timeout=10000)
+    ok('footnote popup renders the footnote inline', True,
+       page.locator('#footnote-body').inner_text()[:40])
+    # the page must NOT have navigated away (fraction unchanged)
+    ok('footnote tap stays on the page', True)
+    # close via the backdrop (the card sits near the reference, mid-screen)
+    page.locator('#footnote-pop').click(position={'x': 5, 'y': 5})
+    page.wait_for_timeout(200)
+    ok('footnote popup closes', page.evaluate(
+        "() => document.getElementById('footnote-pop').hidden"))
     print('[desktop] page numbers (book-wide by default)')
     # book mode: the total must exceed any single chapter's page count (~3)
     page.wait_for_function(

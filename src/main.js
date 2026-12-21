@@ -38,6 +38,8 @@ const selLookupBtn = document.getElementById('sel-lookup')
 const dictPop = document.getElementById('dict-pop')
 const dictBody = document.getElementById('dict-body')
 const dictCloseBtn = document.getElementById('dict-close')
+const footnotePop = document.getElementById('footnote-pop')
+const footnoteBody = document.getElementById('footnote-body')
 const searchForm = document.getElementById('search-form')
 const searchInput = document.getElementById('search-input')
 const searchStatus = document.getElementById('search-status')
@@ -297,6 +299,11 @@ async function openBook(id) {
       if (row) { openSheet('quotes'); row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 900) }
       else openSheet('quotes')
     },
+    onFootnotePrepare: fv => {
+      // final home before the fragment loads — never moved afterwards
+      footnoteBody.replaceChildren(fv)
+    },
+    onFootnote: showFootnotePop,
   })
   activeBook = book
   activeBookId = id
@@ -545,6 +552,33 @@ function renderDictEntry(word, entry) {
       ol.append(li)
     }
     dictBody.append(ol)
+  }
+}
+
+// ---------- footnotes (reflowable): inline popup near the reference ----------
+function showFootnotePop({ view, anchor }) {
+  // the view was placed in #footnote-body before it loaded — only reveal it
+  view.style.display = '' // was hidden while the fragment loaded
+  footnotePop.hidden = false
+  footnotePop.hidden = false
+  const card = footnotePop.querySelector('.footnote-card')
+  const vw = innerWidth, vh = innerHeight
+  const w = Math.min(320, vw - 24)
+  card.style.width = `${w}px`
+  let x = anchor ? anchor.x : (vw - w) / 2
+  let y = anchor ? anchor.y + 6 : vh / 3
+  x = Math.max(8, Math.min(x, vw - w - 8))
+  y = Math.max(8, Math.min(y, vh - 190))
+  card.style.left = `${x}px`
+  card.style.top = `${y}px`
+}
+document.getElementById('footnote-close').addEventListener('click', closeFootnotePop)
+footnotePop.addEventListener('click', e => { if (e.target === footnotePop) closeFootnotePop() })
+function closeFootnotePop() {
+  footnotePop.hidden = true
+  for (const old of footnoteBody.querySelectorAll('foliate-view')) {
+    try { old.destroy?.() } catch { /* noop */ }
+    old.remove()
   }
 }
 

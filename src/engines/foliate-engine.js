@@ -4,6 +4,7 @@
 import { makeBook } from '../vendor/foliate-js/view.js'
 import '../vendor/foliate-js/view.js' // registers <foliate-view>
 import { Overlayer } from '../vendor/foliate-js/overlayer.js'
+import { FootnoteHandler } from '../vendor/foliate-js/footnotes.js'
 
 /**
  * Open a book file in a container.
@@ -18,6 +19,7 @@ import { Overlayer } from '../vendor/foliate-js/overlayer.js'
 export async function createFoliateReader({
   container, file, locator, theme, fontScale = 1, pageNumberMode = 'book',
   onRelocate, onCenterTap, onSelection, onAnnotationClick, onOverlayReady,
+  onFootnotePrepare, onFootnote,
 }) {
   const book = await makeBook(file)
   // single page on every screen size: pre-paginated books (CBZ, fixed-layout
@@ -284,16 +286,50 @@ export async function createFoliateReader({
   // ---- theming + font size ----
   let currentTheme = theme
   let currentFontScale = fontScale
-  const applyStyles = () => {
-    const css = `:root { background: ${currentTheme.bg}; color: ${currentTheme.fg} }
+  // content CSS shared by the reader and footnote popup views
+  const contentCSS = () => `:root { background: ${currentTheme.bg}; color: ${currentTheme.fg} }
       html { background: ${currentTheme.bg}; color-scheme: ${currentTheme.bg === '#fbf7f0' ? 'light' : 'dark'} }
       html, body { background: ${currentTheme.bg} }
       html { font-size: ${Math.round(currentFontScale * 100)}% }
-      body { line-height: 1.65; font-kerning: normal; hanging-punctuation: allow-end }
+      body { line-height: 1.55; font-kerning: normal; hanging-punctuation: allow-end }
       p { text-align: justify; text-wrap: pretty; hyphens: auto }`
+  const applyStyles = () => {
+    const css = contentCSS()
     try { view.renderer?.setStyles?.(css) } catch { /* older API */ }
   }
   applyStyles()
+
+  // ---- footnotes: noteref links open an inline popup instead of
+  // navigating away from the page. The handler renders the footnote into
+  // a detached mini <foliate-view> and hands it to the app. ----
+  const footnoteHandler = new FootnoteHandler()
+  let footnoteAnchorPos = null
+  footnoteHandler.addEventListener('before-render', ({ detail: { view: fv } }) => {
+    // a detached iframe never fires load — the app must place the fragment
+    // view in its FINAL home now (moving an attached foliate-view later
+    // would reload the iframe and wipe the extracted footnote)
+    fv.style.display = 'none'
+    onFootnotePrepare?.(fv)
+    // scrollable single column — set BEFORE the first render: changing flow
+    // afterwards would re-render the section and wipe the extracted footnote
+    try { fv.renderer?.setAttribute?.('flow', 'scrolled') } catch { /* noop */ }
+    try { fv.renderer?.setStyles?.(contentCSS()) } catch { /* default styling */ }
+  })
+  footnoteHandler.addEventListener('render', ({ detail }) => {
+    onFootnote?.({ ...detail, anchor: footnoteAnchorPos })
+  })
+  view.addEventListener('link', e => {
+    const { a } = e.detail
+    // visual position of the reference (iframe coords -> outer page)
+    try {
+      const frame = a.ownerDocument.defaultView.frameElement
+      const fr = frame.getBoundingClientRect()
+      const ar = a.getBoundingClientRect()
+      footnoteAnchorPos = { x: fr.left + ar.left, y: fr.top + ar.bottom }
+    } catch { footnoteAnchorPos = null }
+    const handled = footnoteHandler.handle(book, e)
+    if (handled) e.preventDefault() // stay on the page; the popup shows it
+  })
 
   return {
     engineKind: 'foliate',
