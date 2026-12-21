@@ -1,8 +1,14 @@
 # Everyread
 
+[![CI](https://github.com/mosheDO/everyread/actions/workflows/ci.yml/badge.svg)](https://github.com/mosheDO/everyread/actions/workflows/ci.yml)
+
 **Offline-first web reader for every device** — one codebase, installable as a PWA,
 no accounts required, books never leave your device. Mobile-first UI, tap-page
 turning, table of contents, in-reader settings, seek bar, immersive mode.
+
+**Live app:** <https://moshedo.github.io/everyread/> — open it, then
+*Install app / Add to Home Screen*; everything (books, engines, UI) is cached
+and works fully offline.
 
 ## Formats
 
@@ -71,6 +77,13 @@ npm run preview   # serve the production build
 Then **install it as an app**: browser menu → "Install / Add to Home Screen".
 It works fully offline (books + engines are cached by the service worker).
 
+## Deployment & CI
+
+Every push runs the full e2e suite in GitHub Actions; pushes to `main`
+additionally publish `dist/` to GitHub Pages (`.github/workflows/ci.yml`).
+The app is built with `base: '/everyread/'` so all assets, the manifest and
+the service worker resolve under the Pages path prefix.
+
 ## Testing
 
 End-to-end browser suite — **72 checks, four journeys**:
@@ -119,8 +132,6 @@ index.html
     │   └── text-engine.js       TXT/Markdown scrollable reader
     ├── vendor/foliate-js/       vendored engine (patches documented in VENDORED.md)
     └── styles.css
-docs/
-└── entitlement-api.md           accounts + Stripe + JWT licensing spec
 ```
 
 **Storage model:** books are stored as Blobs in IndexedDB with
@@ -144,7 +155,7 @@ zero server storage cost.)
 - [ ] Phase 2c — PDF text search (pdf.js find controller), Drive/Dropbox sync
       of reading state, DOCX/DjVu formats
 - [ ] Phase 3 — business: OAuth accounts, Stripe subscriptions, JWT entitlement
-      (spec ready: `docs/entitlement-api.md`), Tauri desktop shell
+      licensing, Tauri desktop shell
 
 ## License
 

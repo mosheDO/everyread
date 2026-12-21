@@ -6,3 +6,7 @@ dev-dist/
 !.env.example
 *.local
 .DS_Store
+
+# business spec — kept local, not for the public repo
+docs/entitlement-api.md
+.env.example
