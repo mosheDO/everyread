@@ -25,10 +25,25 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   applies to the whole shell + book, not just the page).
 - **Seek bar**: drag to any position; chapter/page label in the top bar.
 - **Keyboard**: ←/→/PageUp/PageDown/Space to turn, Esc to close (or dismiss the sheet).
+- **Mouse wheel**: scroll down/up to turn pages (one turn per gesture; reversed
+  gestures are honored instantly). PDF zoomed in? The wheel pans instead.
+- **Full-text search** (EPUB/MOBI/FB2): search the whole book from the reader
+  menu, results grouped by chapter with excerpts; matches are outlined on the
+  page and selected when you jump to them.
+- **Quotes & highlights** (EPUB/MOBI/FB2): select text → **Highlight** or
+  **Quote** (with a note). Stored in IndexedDB, re-drawn on every reopen,
+  listed in the menu with jump/remove.
+- **Bookmarks** (all formats): ☆ in the toolbar bookmarks the current page
+  (CFI for EPUB, page number for PDF, position for TXT); jump back from the
+  Marks tab.
+- **Read aloud** (EPUB/MOBI/FB2): ▶︎ in the toolbar reads the book via the Web
+  Speech API, highlights each sentence, follows page/section turns.
 - **Progress**: saved per book (CFI-accurate for EPUB, page for PDF) and restored
   on reopen; cards show reading progress bars.
+- **Library**: sort (recent/title/author/progress), live search box, and a
+  "continue reading" banner for the most recent unfinished book.
 - **PDF**: smooth crossfaded page turns with adjacent-page prefetch, pinch zoom,
-  fit-width re-layout on resize/rotation.
+  fit-page re-layout on resize/rotation.
 
 ## Run it
 
@@ -44,10 +59,13 @@ It works fully offline (books + engines are cached by the service worker).
 
 ## Testing
 
-End-to-end browser suite — **30 checks, two device profiles**:
+End-to-end browser suite — **53 checks, two device profiles**:
 
-- *desktop* (1280×900): import EPUB → metadata → render → keyboard paging →
-  close/reopen with position restore → PDF import & page navigation
+- *desktop* (1280×900): import EPUB → metadata → render → keyboard + mouse-wheel
+  paging → in-book search (results + match jump) → bookmarks (save, list, jump)
+  → highlight save + persistence across reopen → read-aloud state → close/reopen
+  with position restore → PDF import, navigation & bookmarks → library sort,
+  search box, continue-reading banner
 - *mobile* (iPhone 13 emulation, 390×844 touch): no horizontal overflow,
   tap-edge page turns, reader menu sheet, TOC navigation, font-size setting,
   seek slider, immersive toggle
@@ -94,9 +112,14 @@ zero server storage cost.)
 - [x] Phase 2 — mobile & reader UX: responsive shell (safe areas), tap zones,
       TOC sheet, in-reader settings (font size/theme), seek bar, immersive
       mode, smooth PDF turns; foliate-js vendored + patched (see VENDORED.md)
-- [ ] Phase 2b — highlights & notes (foliate overlayer), full-text search, TTS
+- [x] v0.3 — power reader: full-text search, quotes/highlights (foliate
+      overlayer), bookmarks, read-aloud TTS (Web Speech API), library
+      sort/search + continue-reading banner, single-page layout on all
+      screens, fit-page PDF scaling, mouse-wheel page turns
+- [ ] Phase 2c — PDF text search (pdf.js find controller), Drive/Dropbox sync
+      of reading state, DOCX/DjVu formats
 - [ ] Phase 3 — business: OAuth accounts, Stripe subscriptions, JWT entitlement
-      (spec ready: `docs/entitlement-api.md`), DOCX/DjVu, Tauri desktop shell
+      (spec ready: `docs/entitlement-api.md`), Tauri desktop shell
 
 ## License
 

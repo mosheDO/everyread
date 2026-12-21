@@ -11,6 +11,7 @@ export async function createTextReader({ container, file, fraction = 0, theme, o
   scroll.style.color = theme.fg
 
   let reporting = false
+  let currentFraction = fraction
   const report = () => {
     if (reporting) return
     reporting = true
@@ -18,6 +19,7 @@ export async function createTextReader({ container, file, fraction = 0, theme, o
       reporting = false
       const max = scroll.scrollHeight - scroll.clientHeight
       const frac = max > 0 ? scroll.scrollTop / max : 1
+      currentFraction = frac
       onProgress?.({ fraction: frac, label: `${Math.round(frac * 100)}%` })
     })
   }
@@ -52,6 +54,7 @@ export async function createTextReader({ container, file, fraction = 0, theme, o
     metadata: { title: null, author: null },
     async getCover() { return null },
     getTOC() { return null },
+    getLocation: () => ({ fraction: currentFraction }),
     prev: () => scroll.scrollBy({ top: -scroll.clientHeight * 0.9, behavior: 'smooth' }),
     next: () => scroll.scrollBy({ top: scroll.clientHeight * 0.9, behavior: 'smooth' }),
     goTo: () => {},

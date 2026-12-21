@@ -2,7 +2,7 @@
 // Books live on-device. Nothing ever leaves it (until optional sync is added).
 
 const DB_NAME = 'everyread'
-const VERSION = 1
+const VERSION = 2
 
 let dbPromise = null
 
@@ -15,6 +15,15 @@ function openDb() {
       if (!db.objectStoreNames.contains('books')) db.createObjectStore('books', { keyPath: 'id' })
       if (!db.objectStoreNames.contains('files')) db.createObjectStore('files', { keyPath: 'id' })
       if (!db.objectStoreNames.contains('state')) db.createObjectStore('state', { keyPath: 'bookId' })
+      // v2: quotes/highlights and bookmarks
+      if (!db.objectStoreNames.contains('annotations')) {
+        const s = db.createObjectStore('annotations', { keyPath: 'id' })
+        s.createIndex('bookId', 'bookId')
+      }
+      if (!db.objectStoreNames.contains('bookmarks')) {
+        const s = db.createObjectStore('bookmarks', { keyPath: 'id' })
+        s.createIndex('bookId', 'bookId')
+      }
     }
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error)
@@ -70,6 +79,8 @@ export async function deleteBook(id) {
   await tx('books', 'readwrite', s => s.delete(id))
   await tx('files', 'readwrite', s => s.delete(id))
   await tx('state', 'readwrite', s => s.delete(id))
+  await clearAnnotations(id).catch(() => {})
+  await clearBookmarks(id).catch(() => {})
 }
 
 /** Reading state per book: { bookId, fraction, locator, updatedAt } */
@@ -86,4 +97,86 @@ export async function saveState(bookId, patch) {
 /** Ask the browser to keep our data (prevents storage eviction, esp. iOS). */
 export async function requestPersistence() {
   try { if (navigator.storage?.persist) await navigator.storage.persist() } catch { /* noop */ }
+}
+
+// ---------- annotations (highlights & quotes) ----------
+
+/** Add a highlight/quote. Returns the stored record (with its id). */
+export async function addAnnotation(rec) {
+  const record = { id: uuid(), createdAt: Date.now(), ...rec }
+  await tx('annotations', 'readwrite', s => s.put(record))
+  return record
+}
+
+/** All annotations for a book, oldest first. */
+export async function listAnnotations(bookId) {
+  const db = await openDb()
+  return new Promise((resolve, reject) => {
+    const t = db.transaction('annotations', 'readonly')
+    const req = t.objectStore('annotations').index('bookId').getAll(bookId)
+    t.oncomplete = () => resolve((req.result || []).sort((a, b) => a.createdAt - b.createdAt))
+    t.onerror = () => reject(t.error)
+  })
+}
+
+export async function getAnnotation(id) {
+  return tx('annotations', 'readonly', s => s.get(id))
+}
+
+export async function deleteAnnotation(id) {
+  await tx('annotations', 'readwrite', s => s.delete(id))
+}
+
+export async function clearAnnotations(bookId) {
+  const db = await openDb()
+  return new Promise((resolve, reject) => {
+    const t = db.transaction('annotations', 'readwrite')
+    const idx = t.objectStore('annotations').index('bookId')
+    const req = idx.openCursor(bookId)
+    req.onsuccess = () => {
+      const cursor = req.result
+      if (cursor) { cursor.delete(); cursor.continue() }
+    }
+    t.oncomplete = () => resolve()
+    t.onerror = () => reject(t.error)
+  })
+}
+
+// ---------- bookmarks ----------
+
+/** Add a bookmark. Returns the stored record. */
+export async function addBookmark(rec) {
+  const record = { id: uuid(), createdAt: Date.now(), ...rec }
+  await tx('bookmarks', 'readwrite', s => s.put(record))
+  return record
+}
+
+/** All bookmarks for a book, oldest first. */
+export async function listBookmarks(bookId) {
+  const db = await openDb()
+  return new Promise((resolve, reject) => {
+    const t = db.transaction('bookmarks', 'readonly')
+    const req = t.objectStore('bookmarks').index('bookId').getAll(bookId)
+    t.oncomplete = () => resolve((req.result || []).sort((a, b) => a.createdAt - b.createdAt))
+    t.onerror = () => reject(t.error)
+  })
+}
+
+export async function deleteBookmark(id) {
+  await tx('bookmarks', 'readwrite', s => s.delete(id))
+}
+
+export async function clearBookmarks(bookId) {
+  const db = await openDb()
+  return new Promise((resolve, reject) => {
+    const t = db.transaction('bookmarks', 'readwrite')
+    const idx = t.objectStore('bookmarks').index('bookId')
+    const req = idx.openCursor(bookId)
+    req.onsuccess = () => {
+      const cursor = req.result
+      if (cursor) { cursor.delete(); cursor.continue() }
+    }
+    t.oncomplete = () => resolve()
+    t.onerror = () => reject(t.error)
+  })
 }
