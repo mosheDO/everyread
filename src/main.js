@@ -2,6 +2,7 @@
 // (TOC + settings), progress slider, immersive mode, tap/swipe navigation.
 
 import './styles.css'
+import { registerSW } from 'virtual:pwa-register'
 import * as db from './db.js'
 import { initLibrary, render } from './library.js'
 
@@ -238,6 +239,8 @@ async function openBook(id) {
   for (const a of savedAnnotations) engine.addAnnotation(a)
   bookmarkRows = await db.listBookmarks(id).catch(() => [])
   refreshBookmarkIcon()
+  // fully open: engine handle assigned, state loaded (used by tests/automation)
+  readerView.dataset.ready = '1'
 }
 
 async function closeBook() {
@@ -259,6 +262,7 @@ async function closeBook() {
   engine = null
   activeBook = null
   activeBookId = null
+  delete readerView.dataset.ready
   tocView = null
   savedAnnotations = []
   bookmarkRows = []
@@ -721,6 +725,23 @@ slider.addEventListener('input', () => {
 })
 
 // ---------- boot ----------
+
+// ---------- PWA update handling ----------
+// skipWaiting+clientsClaim are set in vite.config; a new build takes over on
+// the next reload. If the browser still holds a waiting worker, offer the
+// reload via the toast instead of leaving the user on a stale app.
+const updateToast = document.getElementById('update-toast')
+const applyUpdate = registerSW({
+  immediate: true,
+  onNeedRefresh: () => { updateToast.hidden = false },
+  onOfflineReady: () => {},
+  onRegisteredSW: async swUrl => {
+    // check for new builds hourly, even in a long-lived installed PWA
+    if (swUrl) setInterval(() => navigator.serviceWorker?.getRegistration()
+      ?.then?.(r => r?.update?.().catch(() => {})), 60 * 60 * 1000)
+  },
+})
+document.getElementById('update-reload').addEventListener('click', () => applyUpdate?.(true))
 
 applyShellTheme()
 markActiveThemeButton()

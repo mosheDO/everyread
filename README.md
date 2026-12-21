@@ -63,7 +63,7 @@ It works fully offline (books + engines are cached by the service worker).
 
 ## Testing
 
-End-to-end browser suite — **56 checks, two device profiles**:
+End-to-end browser suite — **61 checks, three journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → page numbers (seek bar
   + printed footer) → keyboard + mouse-wheel paging → in-book search (results +
@@ -74,6 +74,14 @@ End-to-end browser suite — **56 checks, two device profiles**:
 - *mobile* (iPhone 13 emulation, 390×844 touch): no horizontal overflow,
   tap-edge page turns, reader menu sheet, TOC navigation, font-size setting,
   seek slider, immersive toggle
+- *upgrade*: a pre-v0.3 (schema v1) database upgrades to v2 on load, add-books
+  works immediately after, and books persist across a reload — pins the
+  stale-service-worker regression class
+
+**Update resilience:** the service worker uses `skipWaiting` + `clientsClaim`
+(new builds take over after one reload) and the app shows an update toast when
+a new version is waiting. The database releases its connection on
+`versionchange` so schema upgrades are never blocked by an old tab.
 
 ```bash
 python3 tests/make_fixtures.py   # builds tests/fixtures/*.epub|.pdf (once)

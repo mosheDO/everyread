@@ -25,8 +25,16 @@ function openDb() {
         s.createIndex('bookId', 'bookId')
       }
     }
-    req.onsuccess = () => resolve(req.result)
+    req.onsuccess = () => {
+      const db = req.result
+      // another tab wants to upgrade the schema: release our connection so
+      // the upgrade isn't blocked (a blocked upgrade wedges every tab)
+      db.onversionchange = () => db.close()
+      resolve(db)
+    }
     req.onerror = () => reject(req.error)
+    req.onblocked = () => console.warn(
+      'everyread: database upgrade blocked — close other Everyread tabs, then reload')
   })
   return dbPromise
 }
