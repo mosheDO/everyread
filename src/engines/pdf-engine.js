@@ -23,7 +23,7 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
   container.append(scroll)
 
   let current = clampPage(page, total)
-  let scaleDelta = 1.0   // relative to fit-width
+  let scaleDelta = 1.0   // relative to fit-page
   let rendering = false
   let queued = null      // page number queued behind an in-flight render
 
@@ -40,7 +40,15 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
 
   async function renderPageInto(canvas, pageNum, baseScale) {
     const p = await doc.getPage(pageNum)
-    const fit = (Math.min(container.clientWidth, 900) - 24) / p.getViewport({ scale: 1 }).width
+    // Fit the ENTIRE page: both dimensions must fit the scroll viewport.
+    // (Fit-width alone cut tall pages in half on desktop windows even though
+    // the whole page fits when scaled to the available height.)
+    const vp1 = p.getViewport({ scale: 1 })
+    const availW = scroll.clientWidth - 24
+    const availH = scroll.clientHeight - 40
+    const fit = availW > 0 && availH > 0
+      ? Math.min(availW / vp1.width, availH / vp1.height)
+      : (Math.min(container.clientWidth, 900) - 24) / vp1.width // pre-layout fallback
     const scale = fit * baseScale
     const dpr = window.devicePixelRatio || 1
     const vp = p.getViewport({ scale })

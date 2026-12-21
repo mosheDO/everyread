@@ -46,6 +46,23 @@ CONTENT_FONT = """
   try { return parseFloat(getComputedStyle(c.doc.body).fontSize) } catch { return null }
 }"""
 
+# height of the rendered text column vs the foliate-view — regression check:
+# unitless renderer attributes (gap/margin) once poisoned the paginator grid's
+# calc() tracks, collapsing the page to ~44% of the view ("cut off top+bottom").
+PAGE_FILL = """
+() => {
+  const v = document.querySelector('foliate-view')
+  if (!v?.renderer) return null
+  const c = (v.renderer.getContents?.() ?? [])[0]
+  if (!c?.doc) return null
+  try {
+    const de = c.doc.documentElement
+    const colH = parseFloat(c.doc.defaultView.getComputedStyle(de).height)
+    const viewH = v.getBoundingClientRect().height
+    return colH && viewH ? colH / viewH : null
+  } catch { return null }
+}"""
+
 PASS = []
 def ok(name, cond, extra=''):
     if not cond:
@@ -96,6 +113,10 @@ def desktop(p):
     page.wait_for_function("() => (%s)() !== null" % FRACTION)
     f0 = page.evaluate(FRACTION)
     ok('relocate fired, fraction reported', f0 is not None and f0 >= 0, f'{f0:.4f}')
+    page.wait_for_function(f"() => (%s)() !== null" % PAGE_FILL)
+    fill = page.evaluate(PAGE_FILL)
+    ok('EPUB page fills the view height (regression: grid calc poisoning)',
+       fill >= 0.85, f'{100*fill:.0f}%')
 
     print('[desktop] page turns advance position')
     for _ in range(3):
