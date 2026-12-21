@@ -35,7 +35,9 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   printed at the bottom of each page); visited chapters are exact, upcoming ones
   estimated from the current layout, and books with a publisher page-list use
   those exact numbers. **Chapter** — real per-chapter pages (`p. 2 / 5`).
-  **Off** — percentage fallback. PDF shows `Page N of M`.
+  **Off** — percentage only. The seek-bar readout always includes the
+  percentage alongside the page label (`p. 34 / 342 · 32%`). PDF shows
+  `1 / 2 · 50%`.
 - **Reader menu**: drops from the top bar under the ☰ button on desktop;
   bottom sheet on phones. Tabs: Contents · Search · Quotes · Marks · Aa.
 - **Quotes & highlights** (EPUB/MOBI/FB2): select text → **Highlight** or
