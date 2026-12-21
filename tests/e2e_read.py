@@ -249,6 +249,15 @@ def desktop(p):
     ok('bookmark jump returns to the saved position', True)
 
     print('[desktop] quote/highlight save + persistence')
+    # stub the dictionary API — CI must not depend on the network
+    import json as _json
+    canned = _json.dumps([{ 'word': 'chapter', 'phonetic': '/ˈtʃæptər/',
+        'meanings': [{ 'partOfSpeech': 'noun', 'definitions': [
+            { 'definition': 'A main division of a book, usually numbered.',
+              'example': 'Chapter three explains the basics.' }] }] }])
+    def _stub_dict(route):
+        route.fulfill(status=200, content_type='application/json', body=canned)
+    page.route('**/api.dictionaryapi.dev/**', _stub_dict)
     page.evaluate("""() => {
         const v = document.querySelector('foliate-view')
         const doc = v.renderer.getContents()[0].doc
@@ -257,7 +266,7 @@ def desktop(p):
         while (node && !node.nodeValue.trim()) node = walker.nextNode()
         const range = doc.createRange()
         range.setStart(node, 0)
-        range.setEnd(node, Math.min(30, node.nodeValue.length))
+        range.setEnd(node, Math.min(7, node.nodeValue.length)) // single word
         const sel = doc.getSelection()
         sel.removeAllRanges()
         sel.addRange(range)
@@ -265,6 +274,18 @@ def desktop(p):
     }""")
     page.wait_for_selector('#selection-bar:not([hidden])', timeout=5000)
     ok('selection bar appears for selected text', True)
+    # dictionary lookup on the selected word
+    ok('Look up offered for a single word', page.locator('#sel-lookup').is_visible())
+    page.click('#sel-lookup')
+    page.wait_for_function(
+        "() => document.querySelector('#dict-body').textContent.includes('A main division')")
+    ok('dictionary popup shows the definition', True,
+       page.locator('#dict-body h3').inner_text() + ' · '
+       + page.locator('.dict-pos').first.inner_text())
+    page.click('#dict-close')
+    page.wait_for_timeout(200)
+    ok('dictionary popup closes', page.evaluate(
+        "() => document.getElementById('dict-pop').hidden"))
     page.click('#sel-highlight')
     page.click('#menu-btn')
     page.click('button[data-tab="quotes"]')

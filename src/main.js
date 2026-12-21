@@ -34,6 +34,10 @@ const selectionText = document.getElementById('selection-text')
 const selHighlightBtn = document.getElementById('sel-highlight')
 const selQuoteBtn = document.getElementById('sel-quote')
 const selDismissBtn = document.getElementById('sel-dismiss')
+const selLookupBtn = document.getElementById('sel-lookup')
+const dictPop = document.getElementById('dict-pop')
+const dictBody = document.getElementById('dict-body')
+const dictCloseBtn = document.getElementById('dict-close')
 const searchForm = document.getElementById('search-form')
 const searchInput = document.getElementById('search-input')
 const searchStatus = document.getElementById('search-status')
@@ -281,6 +285,8 @@ async function openBook(id) {
       if (!sel) return hideSelectionBar()
       selectionText.textContent =
         sel.text.length > 90 ? sel.text.slice(0, 90) + '…' : sel.text
+      // dictionary lookup only makes sense for a single word
+      selLookupBtn.hidden = !/^[\p{L}'’-]{2,24}$/u.test(sel.text.trim())
       selectionBar.hidden = false
     },
     onOverlayReady: () => {
@@ -492,6 +498,69 @@ async function saveSelection(kind) {
 
 selHighlightBtn.addEventListener('click', () => saveSelection('highlight'))
 selQuoteBtn.addEventListener('click', () => saveSelection('quote'))
+
+// ---------- dictionary lookup (English, free api.dictionaryapi.dev) ----------
+const DICT_API = 'https://api.dictionaryapi.dev/api/v2/entries/en/'
+
+dictCloseBtn.addEventListener('click', closeDictPop)
+dictPop.addEventListener('click', e => { if (e.target === dictPop) closeDictPop() })
+function closeDictPop() { dictPop.hidden = true }
+
+selLookupBtn.addEventListener('click', async () => {
+  if (!currentSelection) return
+  const word = currentSelection.text.trim().toLowerCase()
+  // keep the selection + bar alive: the popup overlays them, and the user
+  // may still want to highlight the word after reading the definition
+  dictBody.replaceChildren()
+  dictBody.append(el('p', { class: 'dict-status' }, 'Looking up “' + word + '”…'))
+  dictPop.hidden = false
+  try {
+    const res = await fetch(DICT_API + encodeURIComponent(word))
+    if (!res.ok) throw new Error(String(res.status))
+    const entries = await res.json()
+    renderDictEntry(word, entries?.[0])
+  } catch {
+    dictBody.replaceChildren(el('p', { class: 'dict-error' },
+      'No definition found (the dictionary needs an internet connection).'))
+  }
+})
+
+function renderDictEntry(word, entry) {
+  dictBody.replaceChildren()
+  if (!entry) {
+    dictBody.append(el('p', { class: 'dict-error' }, `No definition found for “${word}”.`))
+    return
+  }
+  const head = el('div', { class: 'dict-head' })
+  const h = el('h3', {}, entry.word ?? word)
+  head.append(h)
+  if (entry.phonetic) head.append(el('span', { class: 'dict-phonetic' }, entry.phonetic))
+  dictBody.append(head)
+  for (const m of (entry.meanings ?? []).slice(0, 4)) {
+    dictBody.append(el('h4', { class: 'dict-pos' }, m.partOfSpeech ?? ''))
+    const ol = el('ol', { class: 'dict-defs' })
+    for (const d of (m.definitions ?? []).slice(0, 3)) {
+      const li = el('li', {}, d.definition ?? '')
+      if (d.example) li.append(el('p', { class: 'dict-example' }, '“' + d.example + '”'))
+      ol.append(li)
+    }
+    dictBody.append(ol)
+  }
+}
+
+// tiny DOM helper for the popups
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') node.className = v
+    else node.setAttribute(k, v)
+  }
+  for (const c of children) {
+    if (c == null) continue
+    node.append(typeof c === 'string' ? document.createTextNode(c) : c)
+  }
+  return node
+}
 
 async function renderQuotes() {
   quotesList.replaceChildren()
