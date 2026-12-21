@@ -142,6 +142,8 @@ let currentSelection = null // { text, cfi } while the selection bar is up
 let savedAnnotations = [] // this book's stored highlights/quotes
 let bookmarkRows = [] // this book's stored bookmarks
 let searchActive = false
+let readingTickFn = null // per-book reading-time ticker (set by openBook)
+let readingInterval = null
 
 // ---------- library <-> reader ----------
 
@@ -198,7 +200,36 @@ async function openBook(id) {
       : `${label} · ${pct}`
   }
 
+  // ---- reading-time stats: ticks on a timer and on every position change ----
+  let readSeconds = state?.readSeconds ?? 0
+  let lastTick = Date.now()
+  const fmtReadingTime = s => s < 60 ? `${Math.round(s)}s`
+    : s < 3600 ? `${Math.round(s / 60)}m`
+    : `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m`
+  const updateReadingTimeRow = () => {
+    const el = document.getElementById('reading-time')
+    if (!el) return
+    el.dataset.seconds = String(Math.round(readSeconds))
+    el.textContent = fmtReadingTime(readSeconds)
+  }
+  const tickReading = () => {
+    const now = Date.now()
+    const delta = (now - lastTick) / 1000
+    lastTick = now
+    // visible, active reading: cap the delta to skip sleep/hidden tab time
+    if (delta > 0 && delta < 300
+        && document.visibilityState === 'visible' && !readerView.hidden) {
+      readSeconds += delta
+      updateReadingTimeRow()
+    }
+  }
+  // tick + report current accumulated seconds (used by closeBook's final flush)
+  readingTickFn = () => { tickReading(); return Math.round(readSeconds) }
+  readingInterval = setInterval(tickReading, 15000)
+  updateReadingTimeRow()
+
   const onPosition = d => {
+    tickReading()
     lastLabel = d.label ?? null
     lastFraction = d.fraction ?? 0
     setReadouts(d.label, d.fraction)
@@ -206,7 +237,8 @@ async function openBook(id) {
     if (d.tocHref && tocView?.setCurrentHref) {
       try { tocView.setCurrentHref(d.tocHref) } catch { /* between sections */ }
     }
-    persist({ fraction: d.fraction ?? 0, locator: d.locator ?? null, page: d.page ?? null })
+    persist({ fraction: d.fraction ?? 0, locator: d.locator ?? null, page: d.page ?? null,
+              readSeconds: Math.round(readSeconds) })
     refreshBookmarkIcon()
   }
 
@@ -224,19 +256,22 @@ async function openBook(id) {
     pageNumberMode: pageNumberMode(),
     onRelocate: onPosition,
     onPage: d => {
+      tickReading()
       lastLabel = d.label ?? null
       lastFraction = d.fraction ?? 0
       setReadouts(d.label, d.fraction)
       if (!sliderDragging) slider.value = Math.round((d.fraction ?? 0) * 1000)
-      persist({ fraction: d.fraction ?? 0, page: d.page ?? null, locator: null })
+      persist({ fraction: d.fraction ?? 0, page: d.page ?? null, locator: null,
+                readSeconds: Math.round(readSeconds) })
       refreshBookmarkIcon()
     },
     onProgress: d => {
+      tickReading()
       lastLabel = d.label ?? null
       lastFraction = d.fraction ?? 0
       setReadouts(d.label, d.fraction)
       if (!sliderDragging) slider.value = Math.round((d.fraction ?? 0) * 1000)
-      persist({ fraction: d.fraction ?? 0 })
+      persist({ fraction: d.fraction ?? 0, readSeconds: Math.round(readSeconds) })
       refreshBookmarkIcon()
     },
     onCenterTap: toggleImmersive,
@@ -270,6 +305,13 @@ async function openBook(id) {
 }
 
 async function closeBook() {
+  // flush accumulated reading time into the pending state patch before writing
+  if (activeBookId != null && engine && readingTickFn) {
+    pendingPatch = { ...(pendingPatch ?? {}), readSeconds: readingTickFn() }
+  }
+  clearInterval(readingInterval)
+  readingTickFn = null
+  readingInterval = null
   closeSheet()
   stopTTS()
   try { engine?.clearSearch?.() } catch { /* pdf/text engines don't have it */ }
@@ -462,6 +504,17 @@ async function renderQuotes() {
     quotesList.append(p)
     return
   }
+  // export all highlights & quotes as a Markdown file
+  const exportBar = document.createElement('div')
+  exportBar.className = 'quote-export'
+  const count = document.createElement('span')
+  count.textContent = `${savedAnnotations.length} saved`
+  const btn = document.createElement('button')
+  btn.className = 'btn small primary'
+  btn.textContent = 'Export Markdown'
+  btn.addEventListener('click', exportQuotes)
+  exportBar.append(count, btn)
+  quotesList.append(exportBar)
   for (const a of savedAnnotations) {
     const row = document.createElement('div')
     row.className = `quote-row ${a.kind}`
@@ -537,6 +590,29 @@ function refreshBookmarkIcon() {
   bookmarkBtn.textContent = marked ? '★' : '☆'
   bookmarkBtn.classList.toggle('marked', !!marked)
   bookmarkBtn.title = marked ? 'Remove bookmark' : 'Bookmark this page'
+}
+
+// quotes/highlights of the current book as a Markdown file
+function exportQuotes() {
+  const title = activeBook?.title ?? 'book'
+  const lines = [`# Everyread — highlights & quotes from “${title}”`, '']
+  for (const a of savedAnnotations) {
+    const when = new Date(a.createdAt).toLocaleDateString()
+    if (a.kind === 'quote') {
+      lines.push(`> ${a.text}`, '')
+      if (a.note) lines.push(`— *${a.note}*`, '')
+      lines.push(`*${when}*`, '')
+    } else {
+      lines.push(`- “${a.text}” — ${when}`)
+    }
+  }
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `everyread-quotes-${title.replace(/[^\w-]+/g, '_')}.md`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 5000)
 }
 
 async function renderBookmarks() {
