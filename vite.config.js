@@ -25,6 +25,10 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,mjs,wasm}'],
         navigateFallback: '/index.html',
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+        // new builds take over after a single reload instead of lingering
+        // until every tab closes (prevents the stale-SW "app is broken" state)
+        skipWaiting: true,
+        clientsClaim: true,
       },
     }),
   ],

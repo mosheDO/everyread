@@ -222,7 +222,7 @@ def desktop(p):
     page.keyboard.press('Escape')   # close book
     page.wait_for_selector('#library-view:not([hidden])')
     page.locator('.book-card').first.click()
-    page.wait_for_selector('#reader-view:not([hidden])')
+    page.wait_for_selector('#reader-view[data-ready]', timeout=10000)
     page.wait_for_timeout(1500)
     page.click('#menu-btn')
     page.click('button[data-tab="quotes"]')
@@ -306,8 +306,7 @@ def desktop(p):
     page.wait_for_selector('#continue-reading:not([hidden])', timeout=5000)
     ok('continue-reading banner shows an unfinished book', True)
     page.locator('#continue-reading').click()
-    page.wait_for_selector('#reader-view:not([hidden])')
-    page.wait_for_selector('foliate-view', timeout=10000)  # engine fully up
+    page.wait_for_selector('#reader-view[data-ready]', timeout=10000)  # engine fully up
     ok('continue banner reopens the book', True)
     page.keyboard.press('Escape')
     page.wait_for_selector('#library-view:not([hidden])')
@@ -426,6 +425,84 @@ def mobile(p):
     browser.close()
     print(f'\nMOBILE: {len(PASS) - pass_before} checks passed')
 
+# ---------------------------------------------------------------- run 3: upgrade
+def upgrade(p):
+    """A pre-v0.3 (schema v1) database with books must upgrade cleanly, and
+    importing books must work right after the upgrade (the exact user-facing
+    regression: stale service-worker bundle + newer database schema)."""
+    print('\n[upgrade] pre-v0.3 database migration + add books')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    ctx = browser.new_context()
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+
+    # land on the origin WITHOUT booting the app (a static asset page)
+    page.goto(f'{BASE}/icons/icon-192.png')
+    page.evaluate("""async () => {
+        // wipe and recreate the v0.2-era database: version 1, three stores
+        await new Promise(res => {
+            const req = indexedDB.deleteDatabase('everyread')
+            req.onsuccess = req.onerror = req.onblocked = () => res()
+        })
+        await new Promise((res, rej) => {
+            const req = indexedDB.open('everyread', 1)
+            req.onupgradeneeded = () => {
+                const db = req.result
+                db.createObjectStore('books', { keyPath: 'id' })
+                db.createObjectStore('files', { keyPath: 'id' })
+                db.createObjectStore('state', { keyPath: 'bookId' })
+            }
+            req.onsuccess = () => {
+                const db = req.result
+                const t = db.transaction(['books', 'state'], 'readwrite')
+                t.objectStore('books').put({ id: 'old1', title: 'Legacy Book',
+                    author: 'Old Author', format: 'txt', size: 1,
+                    addedAt: 1, cover: null })
+                t.objectStore('state').put({ bookId: 'old1', fraction: 0.42,
+                    updatedAt: Date.now() })
+                t.oncomplete = () => res()
+                t.onerror = () => rej(t.error)
+            }
+            req.onerror = () => rej(req.error)
+        })
+    }""")
+
+    # boot the app: it must upgrade the DB to v2 on the fly
+    page.goto(BASE, wait_until='networkidle')
+    page.wait_for_selector('.book-card', timeout=15000)
+    ok('v1 database upgraded, legacy book listed',
+       'Legacy Book' in page.locator('.book-card').first.inner_text())
+    version = page.evaluate("""async () => {
+        const db = await new Promise((res, rej) => {
+            const req = indexedDB.open('everyread')
+            req.onsuccess = () => res(req.result)
+            req.onerror = () => rej(req.error)
+        })
+        const v = db.version
+        db.close()
+        return v
+    }""")
+    ok('database now at schema v2', version == 2, f'version {version}')
+
+    # add books must work immediately after the upgrade (real label + chooser)
+    with page.expect_file_chooser() as fc_info:
+        page.locator('label[for="file-input"]').click()
+    fc_info.value.set_files(EPUB)
+    page.wait_for_function(
+        "() => document.querySelectorAll('.book-card').length >= 2", timeout=15000)
+    ok('add books works right after the schema upgrade', True)
+
+    # a reload must keep everything working (long-lived tab scenario)
+    page.reload(wait_until='networkidle')
+    page.wait_for_function(
+        "() => document.querySelectorAll('.book-card').length >= 2", timeout=15000)
+    ok('books persist across a reload', True)
+    ok('no page errors during upgrade flow', errors == [], str(errors[:1]))
+
+    browser.close()
+    print(f'UPGRADE: {len(PASS) - pass_before} checks passed')
+
 pass_before = None
 def main():
     global pass_before
@@ -433,6 +510,8 @@ def main():
         desktop(p)
         pass_before = len(PASS)
         mobile(p)
+        pass_before = len(PASS)
+        upgrade(p)
     print(f'\nALL {len(PASS)} CHECKS PASSED')
 
 if __name__ == '__main__':
