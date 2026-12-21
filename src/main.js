@@ -35,6 +35,8 @@ const selHighlightBtn = document.getElementById('sel-highlight')
 const selQuoteBtn = document.getElementById('sel-quote')
 const selDismissBtn = document.getElementById('sel-dismiss')
 const selLookupBtn = document.getElementById('sel-lookup')
+const selTranslateBtn = document.getElementById('sel-translate')
+const translateTargetSel = document.getElementById('translate-target')
 const dictPop = document.getElementById('dict-pop')
 const dictBody = document.getElementById('dict-body')
 const dictCloseBtn = document.getElementById('dict-close')
@@ -290,6 +292,8 @@ async function openBook(id) {
       // dictionary lookup: the free dictionary is English-only, so only offer
       // it for Latin-script words — other scripts (Hebrew etc.) would 404
       selLookupBtn.hidden = !/^[a-zA-Z'’-]{2,24}$/.test(sel.text.trim())
+      // translation works for any script — words, phrases, sentences
+      selTranslateBtn.hidden = sel.text.trim().length < 2
       selectionBar.hidden = false
     },
     onOverlayReady: () => {
@@ -561,6 +565,64 @@ function renderDictEntry(word, entry) {
     }
     dictBody.append(ol)
   }
+}
+
+// ---------- translation (free MyMemory API; online-only, client-side) ----------
+const TRANSLATE_LANGS = [
+  ['he', 'Hebrew'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'],
+  ['de', 'German'], ['ru', 'Russian'], ['ar', 'Arabic'], ['pt', 'Portuguese'],
+  ['it', 'Italian'], ['nl', 'Dutch'], ['pl', 'Polish'], ['tr', 'Turkish'],
+]
+const langName = code => TRANSLATE_LANGS.find(l => l[0] === code)?.[1] ?? code
+const translateTarget = () => {
+  const saved = localStorage.getItem('everyread-translate-target')
+  if (saved && TRANSLATE_LANGS.some(l => l[0] === saved)) return saved
+  const nav = (navigator.language || 'en').split('-')[0].toLowerCase()
+  return TRANSLATE_LANGS.some(l => l[0] === nav) ? nav : 'en'
+}
+for (const [code, name] of TRANSLATE_LANGS) {
+  const o = document.createElement('option')
+  o.value = code
+  o.textContent = name
+  translateTargetSel.append(o)
+}
+translateTargetSel.value = translateTarget()
+translateTargetSel.addEventListener('change', () =>
+  localStorage.setItem('everyread-translate-target', translateTargetSel.value))
+
+const TRANSLATE_API = 'https://api.mymemory.translated.net/get'
+selTranslateBtn.addEventListener('click', async () => {
+  if (!currentSelection) return
+  const text = currentSelection.text.trim().slice(0, 300)
+  if (!text) return
+  const src = engine?.getLanguage?.() ?? 'en'
+  const tgt = translateTarget()
+  // keep the selection alive, like Look up — the popup overlays the bar
+  dictBody.replaceChildren()
+  dictBody.append(el('p', { class: 'dict-status' }, 'Translating…'))
+  dictPop.hidden = false
+  try {
+    const url = `${TRANSLATE_API}?q=${encodeURIComponent(text)}`
+      + `&langpair=${encodeURIComponent(src + '|' + tgt)}`
+    const res = await fetch(url)
+    const data = await res.json()
+    const out = data?.responseData?.translatedText
+    if (!res.ok || data?.responseStatus !== 200 || !out)
+      throw new Error('translate failed')
+    renderTranslation(text, out, src, tgt)
+  } catch {
+    dictBody.replaceChildren(el('p', { class: 'dict-error' },
+      'Couldn’t translate — the translation service is online-only; check your connection.'))
+  }
+})
+
+function renderTranslation(source, out, src, tgt) {
+  dictBody.replaceChildren()
+  dictBody.append(el('div', { class: 'dict-pos' }, `${langName(src)} → ${langName(tgt)}`))
+  dictBody.append(el('p', { class: 'translate-source' }, source))
+  dictBody.append(el('p', { class: 'translate-result' }, out))
+  dictBody.append(el('p', { class: 'dict-note' },
+    'Processed by an online translation service — only the selected text is sent.'))
 }
 
 // ---------- footnotes (reflowable): inline popup near the reference ----------

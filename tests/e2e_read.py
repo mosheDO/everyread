@@ -309,8 +309,26 @@ def desktop(p):
     page.wait_for_timeout(200)
     ok('dictionary popup closes', page.evaluate(
         "() => document.getElementById('dict-pop').hidden"))
+    # translation of the same selection (API stubbed like the dictionary)
+    canned_tr = _json.dumps({ 'responseData': { 'translatedText': 'TEST-TRANSLATED' },
+                              'responseStatus': 200 })
+    def _stub_translate(route):
+        route.fulfill(status=200, content_type='application/json', body=canned_tr)
+    page.route('**/api.mymemory.translated.net/**', _stub_translate)
+    page.evaluate("() => localStorage.setItem('everyread-translate-target', 'he')")
+    ok('Translate offered for a selection', page.locator('#sel-translate').is_visible())
+    page.click('#sel-translate')
+    page.wait_for_function(
+        "() => document.getElementById('dict-body').textContent.includes('TEST-TRANSLATED')")
+    ok('translation popup shows the result', True,
+       page.locator('#dict-body .dict-pos').inner_text())
+    page.click('#dict-close')
+    page.wait_for_timeout(200)
+    ok('translation popup closes', page.evaluate(
+        "() => document.getElementById('dict-pop').hidden"))
     page.click('#sel-highlight')
     page.click('#menu-btn')
+    page.wait_for_timeout(300)  # let the sheet's drop animation finish
     page.click('button[data-tab="quotes"]')
     page.wait_for_selector('.quote-row', timeout=5000)
     ok('saved highlight appears in Quotes tab', True)
@@ -531,7 +549,9 @@ def mobile(p):
     page.screenshot(path=f'{SHOTS}/05-mobile-settings.png')
 
     print('[mobile] seek slider')
-    page.locator('#sheet-backdrop').tap()  # close sheet
+    # tap high on the backdrop — the sheet (now taller with more settings
+    # rows) can cover the backdrop's center point
+    page.locator('#sheet-backdrop').tap(position={'x': 195, 'y': 120})  # close sheet
     page.wait_for_selector('#reader-sheet[hidden]', state='attached')
     page.evaluate("""() => {
         const s = document.querySelector('#progress-slider')
