@@ -15,6 +15,10 @@ export async function createFoliateReader({
   onRelocate, onCenterTap,
 }) {
   const book = await makeBook(file)
+  // single page on every screen size: pre-paginated books (CBZ, fixed-layout
+  // EPUBs) must not pair pages into spreads on wide screens. Reflowable
+  // formats ignore this property (their column count is set below).
+  book.rendition = { ...book.rendition, spread: 'none' }
   const view = document.createElement('foliate-view')
   container.append(view)
 
@@ -24,9 +28,15 @@ export async function createFoliateReader({
     const r = view.renderer
     if (!r) return
     r.setAttribute('flow', 'paginated')
-    r.setAttribute('gap', '40')          // px between columns/pages
-    r.setAttribute('margin', '20')       // px page margin
-    r.setAttribute('max-inline-size', '640') // px — readable line length
+    // NOTE: foliate's paginator requires TYPED values — `gap` is a percentage
+    // (its code does parseFloat(gap)/100), `margin`/`max-inline-size` are
+    // lengths. Unitless values poison the grid's calc() tracks: the empty
+    // header/footer rows balloon and the text row collapses to ~half height
+    // ("page cut off top and bottom" on desktop).
+    r.setAttribute('gap', '7%')             // % — spacing around the page
+    r.setAttribute('margin', '20px')       // px page margin (top/bottom rows)
+    r.setAttribute('max-inline-size', '640px') // px — readable line length
+    r.setAttribute('max-column-count', '1')  // ONE page: big screens and phones alike
   }
 
   // ---- tap-to-turn (foliate renders sections in iframes, so taps must be
