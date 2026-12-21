@@ -118,6 +118,23 @@ def desktop(p):
     ok('EPUB page fills the view height (regression: grid calc poisoning)',
        fill >= 0.85, f'{100*fill:.0f}%')
 
+    print('[desktop] page numbers')
+    page.wait_for_function(
+        "() => /p\\. \\d+ \\/ \\d+/.test(document.querySelector('#seek-label').textContent)",
+        timeout=10000)
+    ok('seek bar shows per-chapter page numbers',
+       True, page.locator('#seek-label').inner_text())
+    p0 = page.evaluate(
+        "() => document.querySelector('foliate-view').renderer.feet[0].textContent")
+    page.keyboard.press('ArrowRight')
+    page.wait_for_function(
+        "() => document.querySelector('foliate-view').renderer.feet[0].textContent"
+        " !== '%s'" % p0, timeout=10000)
+    p1 = page.evaluate(
+        "() => document.querySelector('foliate-view').renderer.feet[0].textContent")
+    ok('page number printed in the page footer advances on page turn',
+       True, f'{p0} -> {p1}')
+
     print('[desktop] page turns advance position')
     for _ in range(3):
         page.keyboard.press('ArrowRight'); time.sleep(0.4)
@@ -256,6 +273,8 @@ def desktop(p):
     page.wait_for_function(
         "() => document.querySelector('#reader-progress')?.textContent?.includes('1 / 2')")
     ok('PDF progress label "1 / 2"', True)
+    ok('PDF page numbers in the seek bar', page.locator('#seek-label').inner_text().strip() == '1 / 2',
+       page.locator('#seek-label').inner_text())
     page.keyboard.press('ArrowRight')
     page.wait_for_function(
         "() => document.querySelector('#reader-progress')?.textContent?.includes('2 / 2')")

@@ -23,6 +23,7 @@ const fontDec = document.getElementById('font-dec')
 const fontInc = document.getElementById('font-inc')
 const readerThemeRow = document.getElementById('reader-theme-row')
 const slider = document.getElementById('progress-slider')
+const seekLabel = document.getElementById('seek-label')
 
 // v0.3 features
 const bookmarkBtn = document.getElementById('bookmark-btn')
@@ -172,6 +173,7 @@ async function openBook(id) {
     lastLabel = d.label ?? null
     lastFraction = d.fraction ?? 0
     readerProgress.textContent = d.label ?? `${Math.round((d.fraction ?? 0) * 100)}%`
+    seekLabel.textContent = d.label ?? ''
     if (!sliderDragging) slider.value = Math.round((d.fraction ?? 0) * 1000)
     if (d.tocHref && tocView?.setCurrentHref) {
       try { tocView.setCurrentHref(d.tocHref) } catch { /* between sections */ }
@@ -196,6 +198,7 @@ async function openBook(id) {
       lastLabel = d.label ?? null
       lastFraction = d.fraction ?? 0
       readerProgress.textContent = d.label ?? ''
+      seekLabel.textContent = d.label ?? ''
       if (!sliderDragging) slider.value = Math.round((d.fraction ?? 0) * 1000)
       persist({ fraction: d.fraction ?? 0, page: d.page ?? null, locator: null })
       refreshBookmarkIcon()
@@ -204,6 +207,7 @@ async function openBook(id) {
       lastLabel = d.label ?? null
       lastFraction = d.fraction ?? 0
       readerProgress.textContent = d.label ?? `${Math.round((d.fraction ?? 0) * 100)}%`
+      seekLabel.textContent = d.label ?? `${Math.round((d.fraction ?? 0) * 100)}%`
       if (!sliderDragging) slider.value = Math.round((d.fraction ?? 0) * 1000)
       persist({ fraction: d.fraction ?? 0 })
       refreshBookmarkIcon()
@@ -263,6 +267,7 @@ async function closeBook() {
   searchResults.replaceChildren()
   quotesList.replaceChildren()
   bookmarksList.replaceChildren()
+  seekLabel.textContent = ''
   bookmarkBtn.hidden = true
   listenBtn.hidden = true
   readerContainer.innerHTML = ''

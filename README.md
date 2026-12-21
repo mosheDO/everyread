@@ -30,6 +30,10 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
 - **Full-text search** (EPUB/MOBI/FB2): search the whole book from the reader
   menu, results grouped by chapter with excerpts; matches are outlined on the
   page and selected when you jump to them.
+- **Page numbers**: real per-chapter pages in the top bar and next to the seek
+  slider (`p. 2 / 5`), the number printed in the page's bottom margin like a
+  real book, publisher page-lists used when the book has one, `Page N of M`
+  for PDF.
 - **Quotes & highlights** (EPUB/MOBI/FB2): select text → **Highlight** or
   **Quote** (with a note). Stored in IndexedDB, re-drawn on every reopen,
   listed in the menu with jump/remove.
@@ -59,13 +63,14 @@ It works fully offline (books + engines are cached by the service worker).
 
 ## Testing
 
-End-to-end browser suite — **53 checks, two device profiles**:
+End-to-end browser suite — **56 checks, two device profiles**:
 
-- *desktop* (1280×900): import EPUB → metadata → render → keyboard + mouse-wheel
-  paging → in-book search (results + match jump) → bookmarks (save, list, jump)
-  → highlight save + persistence across reopen → read-aloud state → close/reopen
-  with position restore → PDF import, navigation & bookmarks → library sort,
-  search box, continue-reading banner
+- *desktop* (1280×900): import EPUB → metadata → render → page numbers (seek bar
+  + printed footer) → keyboard + mouse-wheel paging → in-book search (results +
+  match jump) → bookmarks (save, list, jump) → highlight save + persistence
+  across reopen → read-aloud state → close/reopen with position restore → PDF
+  import, navigation & bookmarks → library sort, search box, continue-reading
+  banner
 - *mobile* (iPhone 13 emulation, 390×844 touch): no horizontal overflow,
   tap-edge page turns, reader menu sheet, TOC navigation, font-size setting,
   seek slider, immersive toggle
