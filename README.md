@@ -30,10 +30,14 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
 - **Full-text search** (EPUB/MOBI/FB2): search the whole book from the reader
   menu, results grouped by chapter with excerpts; matches are outlined on the
   page and selected when you jump to them.
-- **Page numbers**: real per-chapter pages in the top bar and next to the seek
-  slider (`p. 2 / 5`), the number printed in the page's bottom margin like a
-  real book, publisher page-lists used when the book has one, `Page N of M`
-  for PDF.
+- **Page numbers**: three modes (Aa tab, remembered per user):
+  **Book** *(default)* — one continuous count across the whole book (`p. 34 / 342`,
+  printed at the bottom of each page); visited chapters are exact, upcoming ones
+  estimated from the current layout, and books with a publisher page-list use
+  those exact numbers. **Chapter** — real per-chapter pages (`p. 2 / 5`).
+  **Off** — percentage fallback. PDF shows `Page N of M`.
+- **Reader menu**: drops from the top bar under the ☰ button on desktop;
+  bottom sheet on phones. Tabs: Contents · Search · Quotes · Marks · Aa.
 - **Quotes & highlights** (EPUB/MOBI/FB2): select text → **Highlight** or
   **Quote** (with a note). Stored in IndexedDB, re-drawn on every reopen,
   listed in the menu with jump/remove.
@@ -63,7 +67,7 @@ It works fully offline (books + engines are cached by the service worker).
 
 ## Testing
 
-End-to-end browser suite — **61 checks, three journeys**:
+End-to-end browser suite — **65 checks, three journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → page numbers (seek bar
   + printed footer) → keyboard + mouse-wheel paging → in-book search (results +

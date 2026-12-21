@@ -118,12 +118,14 @@ def desktop(p):
     ok('EPUB page fills the view height (regression: grid calc poisoning)',
        fill >= 0.85, f'{100*fill:.0f}%')
 
-    print('[desktop] page numbers')
+    print('[desktop] page numbers (book-wide by default)')
+    # book mode: the total must exceed any single chapter's page count (~3)
     page.wait_for_function(
-        "() => /p\\. \\d+ \\/ \\d+/.test(document.querySelector('#seek-label').textContent)",
-        timeout=10000)
-    ok('seek bar shows per-chapter page numbers',
-       True, page.locator('#seek-label').inner_text())
+        "() => { const m = /p\\. \\d+ \\/ (\\d+)/.exec("
+        "document.querySelector('#seek-label').textContent);"
+        " return m && +m[1] >= 7 }", timeout=15000)
+    seek_txt = page.locator('#seek-label').inner_text()
+    ok('book-wide page total (not per-chapter)', True, seek_txt)
     p0 = page.evaluate(
         "() => document.querySelector('foliate-view').renderer.feet[0].textContent")
     page.keyboard.press('ArrowRight')
@@ -134,6 +136,48 @@ def desktop(p):
         "() => document.querySelector('foliate-view').renderer.feet[0].textContent")
     ok('page number printed in the page footer advances on page turn',
        True, f'{p0} -> {p1}')
+    # seek deep into the book: the number must run continuously past chapter 1
+    page.evaluate("""() => {
+        const s = document.querySelector('#progress-slider')
+        s.value = 900
+        s.dispatchEvent(new Event('input', { bubbles: true }))
+    }""")
+    page.wait_for_function(
+        "() => +document.querySelector('foliate-view').renderer.feet[0].textContent > 5",
+        timeout=15000)
+    deep = page.evaluate(
+        "() => +document.querySelector('foliate-view').renderer.feet[0].textContent")
+    ok('page number runs continuously across chapters', deep > 5, f'footer {deep}')
+
+    print('[desktop] page-number setting (chapter / off)')
+    page.click('#menu-btn')
+    page.wait_for_selector('#reader-sheet:not([hidden])')
+    ok('reader menu drops from the top bar on desktop',
+       (lambda b: b['y'] < 120 and b['x'] + b['width'] > 1200)(
+           page.locator('#reader-sheet').bounding_box()))
+    page.click('button[data-tab="settings"]')
+    page.click('button[data-page-mode="chapter"]')
+    page.wait_for_function(
+        "() => { const m = /p\\. \\d+ \\/ (\\d+)/.exec("
+        "document.querySelector('#seek-label').textContent);"
+        " return m && +m[1] < 7 }", timeout=10000)
+    ok('chapter mode shows per-chapter totals',
+       True, page.locator('#seek-label').inner_text())
+    page.click('button[data-page-mode="off"]')
+    page.wait_for_function(
+        "() => /%/.test(document.querySelector('#reader-progress').textContent)"
+        " && document.querySelector('#seek-label').textContent === ''", timeout=10000)
+    ok('off mode falls back to a percentage', True,
+       page.locator('#reader-progress').inner_text())
+    page.click('button[data-page-mode="book"]')
+    page.keyboard.press('Escape')   # close sheet
+    # return to mid-book so the rest of the journey has room to page forward
+    page.evaluate("""() => {
+        const s = document.querySelector('#progress-slider')
+        s.value = 300
+        s.dispatchEvent(new Event('input', { bubbles: true }))
+    }""")
+    page.wait_for_function("() => (%s)() < 0.5" % FRACTION, timeout=10000)
 
     print('[desktop] page turns advance position')
     for _ in range(3):
