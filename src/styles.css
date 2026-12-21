@@ -146,6 +146,11 @@ foliate-view { flex: 1; min-height: 0; }
   position: relative;
 }
 #reader-container .pdf-stage { position: relative; margin: auto; }
+#reader-container .pdf-search-hit {
+  position: absolute; z-index: 3;
+  background: rgba(255, 207, 51, .45);
+  border-radius: 2px; pointer-events: none;
+}
 #reader-container canvas.pdf-page {
   background: #fff;
   box-shadow: 0 4px 24px rgba(0,0,0,.4);
