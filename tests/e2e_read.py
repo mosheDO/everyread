@@ -712,6 +712,170 @@ def duplicates(p):
     browser.close()
     print(f'DUPLICATES: {len(PASS) - pass_before} checks passed')
 
+# ---------------------------------------------------------------- run 5: drive sync
+GIS_STUB_JS = """
+window.google = { accounts: { oauth2: { initTokenClient(opts) {
+  return { request() { setTimeout(() => opts.callback({ access_token: 'TEST-TOKEN' }), 10) } }
+} } } };
+"""
+
+class FakeDrive:
+    """In-memory Drive: files by id, folders by parent."""
+    def __init__(self):
+        self.files, self.next_id = {}, 100
+    def create(self, name, parent=None, is_folder=False, content=b'', mime=''):
+        fid, self.next_id = str(self.next_id), self.next_id + 1
+        self.files[fid] = {'name': name, 'parent': parent, 'is_folder': is_folder,
+                           'content': content, 'mime': mime}
+        return fid
+
+def _drive_route(route, fake):
+    from urllib.parse import urlparse, parse_qs
+    import json as _json
+    req = route.request
+    u = urlparse(req.url)
+    q = parse_qs(u.query).get('q', [''])[0]
+    path = u.path
+    if path.startswith('/oauth2/'):
+        return route.fulfill(status=200, content_type='application/json',
+                             body='{"email": "reader@example.com"}')
+    if req.method == 'GET' and 'alt=media' in (u.query or '') and '/files/' in path:
+        rec = fake.files.get(path.split('/files/')[1])
+        if not rec:
+            return route.fulfill(status=404, body='{}')
+        return route.fulfill(status=200, content_type=rec['mime'] or 'application/octet-stream',
+                             body=rec['content'])
+    if req.method == 'GET' and path.endswith('/files'):
+        out = []
+        if 'in parents' in q:
+            parent = q.split("'")[1]
+            out = [{'id': fid, 'name': rec['name'], 'size': len(rec['content'])}
+                   for fid, rec in fake.files.items() if rec['parent'] == parent]
+        elif 'name=' in q:
+            want = q.split("name='")[1].split("'")[0]
+            out = [{'id': fid, 'name': rec['name']}
+                   for fid, rec in fake.files.items()
+                   if rec['name'] == want and rec['is_folder'] and rec['parent'] is None]
+        return route.fulfill(status=200, content_type='application/json',
+                             body=_json.dumps({'files': out}))
+    if req.method in ('POST', 'PATCH') and path.startswith('/upload/'):
+        # multipart upload (metadata + content) — must be checked BEFORE the
+        # plain /files branch: the upload path also ends with '/files'
+        ctype = req.headers.get('content-type', '')
+        boundary = ctype.split('boundary=')[1].encode()
+        raw = req.post_data_buffer
+        meta, content = None, b''
+        for seg in raw.split(b'--' + boundary):
+            if not seg.strip(b'\r\n-'):
+                continue
+            headers, _, body = seg.partition(b'\r\n\r\n')
+            if 'application/json' in headers.decode('utf-8', 'replace') and meta is None:
+                # the FIRST json part is the metadata; a json *content* part
+                # (e.g. library.json itself) must land in `content`
+                meta = _json.loads(body.strip().decode())
+            else:
+                if body.endswith(b'\r\n'):
+                    body = body[:-2]
+                content = body
+        existing = path.split('/files/')[1].split('?')[0] if '/files/' in path else None
+        if existing and existing in fake.files:
+            fid = existing
+            fake.files[existing]['content'] = content
+        else:
+            fid = fake.create(meta['name'], parent=(meta.get('parents') or [None])[0],
+                              content=content, mime='')
+        return route.fulfill(status=200, content_type='application/json',
+                             body=_json.dumps({'id': fid}))
+    if req.method == 'POST' and path.endswith('/files'):
+        # folder create
+        meta = _json.loads(req.post_data)
+        fid = fake.create(meta['name'], parent=(meta.get('parents') or [None])[0], is_folder=True)
+        return route.fulfill(status=200, content_type='application/json',
+                             body=_json.dumps({'id': fid, 'name': meta['name']}))
+    return route.fulfill(status=404, body='{}')
+
+def sync(p):
+    """Full Drive round-trip: back the library up, wipe the device, restore."""
+    import json as _json
+    print('\n[sync] Drive backup -> wipe -> restore')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    ctx = browser.new_context()
+    fake = FakeDrive()
+    ctx.route('**/accounts.google.com/gsi/client', lambda r: r.fulfill(
+        status=200, content_type='application/javascript', body=GIS_STUB_JS))
+    ctx.route('https://www.googleapis.com/**', lambda r: _drive_route(r, fake))
+
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(BASE, wait_until='networkidle')
+    page.evaluate("() => localStorage.setItem('everyread-google-client-id', 'test-client-id')")
+    page.set_input_files('#file-input', EPUB)
+    page.wait_for_selector('.book-card')
+    page.set_input_files('#file-input', PDF)
+    page.wait_for_function("() => document.querySelectorAll('.book-card').length >= 2")
+    # read a little so a position gets persisted
+    page.locator('.book-card').filter(has_text='Everyread').first.click()
+    page.wait_for_selector('#reader-view[data-ready]', timeout=10000)
+    page.keyboard.press('ArrowRight')
+    page.wait_for_timeout(900)
+    page.keyboard.press('Escape')  # back to the library (the sync button lives there)
+    page.wait_for_selector('#library-view:not([hidden])')
+
+    # sign in and back up
+    page.click('#sync-btn')
+    page.wait_for_selector('#sync-modal:not([hidden])')
+    page.click('#sync-signin')
+    page.wait_for_selector('#sync-signed-in:not([hidden])')
+    ok('Google sign-in stores the account',
+       page.locator('#sync-email').inner_text() == 'reader@example.com')
+    page.click('#sync-backup')
+    page.wait_for_function(
+        "() => /Backed up 2 books/.test(document.querySelector('#sync-status').textContent)",
+        timeout=20000)
+    ok('backup completes for the whole library', True)
+    names = [f['name'] for f in fake.files.values()]
+    book_files = [n for n in names if n.endswith(('.epub', '.pdf'))]
+    ok('Drive holds the snapshot + both book files',
+       'library.json' in names and len(book_files) == 2, str(book_files))
+    lib = next(f for f in fake.files.values() if f['name'] == 'library.json')
+    snap = _json.loads(lib['content'])
+    ok('snapshot lists both books keyed by content hash', len(snap['books']) == 2)
+    epub_sha = next(b['sha256'] for b in snap['books'] if b['format'] == 'epub')
+    epub_state = (snap.get('states') or {}).get(epub_sha) or {}
+    ok('snapshot carries the reading position', epub_state.get('fraction', 0) > 0,
+       f"fraction {epub_state.get('fraction', 0):.3f}")
+
+    # wipe the device (release the DB connection before deleting)
+    page.close()
+    page = ctx.new_page()
+    page.goto(f'{BASE}/icons/icon-192.png')
+    page.evaluate("""() => new Promise(res => {
+        const req = indexedDB.deleteDatabase('everyread')
+        req.onsuccess = req.onerror = req.onblocked = () => res()
+    })""")
+    page.goto(BASE, wait_until='networkidle')
+    page.wait_for_selector('#library-view:not([hidden])')
+    ok('device wiped — library empty', page.locator('.book-card').count() == 0)
+
+    # "new device": restore from Drive (account persisted in localStorage)
+    page.click('#sync-btn')
+    page.wait_for_selector('#sync-modal:not([hidden])')
+    page.wait_for_selector('#sync-signed-in:not([hidden])')
+    page.click('#sync-restore')
+    page.wait_for_function(
+        "() => /Restored 2 books/.test(document.querySelector('#sync-status').textContent)",
+        timeout=30000)
+    ok('restore rebuilds the wiped library', page.locator('.book-card').count() == 2)
+    page.click('#sync-close')
+    width = page.locator('.book-card').filter(has_text='Everyread').first \
+        .locator('.progress-fill').evaluate("el => parseFloat(getComputedStyle(el).width)")
+    ok('restored books keep their reading position', width > 0, f'{width:.1f}px')
+    ok('no page errors during the sync round-trip', errors == [], str(errors[:1]))
+
+    browser.close()
+    print(f'SYNC: {len(PASS) - pass_before} checks passed')
+
 pass_before = None
 def main():
     global pass_before
@@ -723,6 +887,8 @@ def main():
         upgrade(p)
         pass_before = len(PASS)
         duplicates(p)
+        pass_before = len(PASS)
+        sync(p)
     print(f'\nALL {len(PASS)} CHECKS PASSED')
 
 if __name__ == '__main__':
