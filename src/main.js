@@ -4,7 +4,7 @@
 import './styles.css'
 import { registerSW } from 'virtual:pwa-register'
 import * as db from './db.js'
-import { initLibrary, render } from './library.js'
+import { initLibrary, render, importFiles, showAppToast } from './library.js'
 import { requestToken, getUserEmail } from './drive.js'
 import { backupToDrive, restoreFromDrive } from './sync.js'
 import * as googleConfig from './config.js'
@@ -1100,6 +1100,60 @@ function refreshLastSync() {
   syncLastEl.textContent = last ? `Last sync: ${new Date(+last).toLocaleString()}` : ''
 }
 
+// ---------- incoming books: share target + desktop file launches ----------
+const SHARE_CACHE = 'everyread-share'
+
+/** Android/desktop share sheet: the service worker stored shared files in
+ *  Cache Storage; import them and clean up. Runs at boot. */
+async function pickUpSharedFiles() {
+  let count = 0
+  try {
+    const cache = await caches.open(SHARE_CACHE)
+    const countRes = await cache.match('shared-count')
+    if (!countRes) return
+    count = +await countRes.text() || 0
+    const metaRes = await cache.match('shared-meta')
+    const meta = metaRes ? await metaRes.json() : []
+    const files = []
+    for (let i = 0; i < count; i++) {
+      const res = await cache.match('shared-' + i)
+      if (!res) continue
+      const blob = await res.blob()
+      const m = meta[i] ?? {}
+      files.push(new File([blob], m.name || `shared-book-${i + 1}`,
+        { type: m.type || blob.type }))
+    }
+    if (files.length) {
+      await importFiles(files)
+      await render()
+      showAppToast(`Received ${files.length} shared book${files.length === 1 ? '' : 's'}`)
+    }
+    // always clean up, even on partial failures
+    for (let i = 0; i < count; i++) await cache.delete('shared-' + i)
+    await cache.delete('shared-count')
+    await cache.delete('shared-meta')
+  } catch { /* cache unavailable — nothing to pick up */ }
+  if (location.search.includes('share='))
+    history.replaceState(null, '', location.pathname)
+}
+
+/** Desktop file handlers (Chrome desktop / ChromeOS): double-clicking a book
+ *  file opens the installed app; the OS hands the files over here. */
+if ('launchQueue' in window) {
+  window.launchQueue.setConsumer(async launchParams => {
+    if (!launchParams?.files?.length) return
+    const files = []
+    for (const handle of launchParams.files) {
+      try { files.push(await handle.getFile()) } catch { /* unreadable */ }
+    }
+    if (files.length) {
+      await importFiles(files)
+      await render()
+      showAppToast(`Imported ${files.length} opened book${files.length === 1 ? '' : 's'}`)
+    }
+  })
+}
+
 // ---------- boot ----------
 
 // ---------- PWA update handling ----------
@@ -1125,6 +1179,7 @@ markActivePageMode()
 db.requestPersistence()
 render()
 syncBtn.hidden = !isPremium() // premium preview: visible to all until licensing lands
+pickUpSharedFiles()
 // one-time: give pre-hash library records their content hashes so duplicate
 // detection covers books imported before this feature existed
 db.backfillHashes().catch(() => {})

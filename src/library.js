@@ -101,16 +101,20 @@ export async function importFiles(fileList, { silent = false } = {}) {
   if (skipped.length && !silent) showDupToast(skipped)
 }
 
-// transient notice: duplicates were skipped during import
-function showDupToast(skipped) {
+// transient notice (duplicates, shared/launched imports)
+export function showAppToast(msg) {
   const el = document.getElementById('dup-toast')
-  const msg = el.querySelector('span')
-  msg.textContent = skipped.length === 1
-    ? `Skipped duplicate — already in your library: ${skipped[0]}`
-    : `Skipped ${skipped.length} duplicates — already in your library`
+  el.querySelector('span').textContent = msg
   el.hidden = false
   clearTimeout(el.__hideTimer)
   el.__hideTimer = setTimeout(() => { el.hidden = true }, 4000)
+}
+
+// transient notice: duplicates were skipped during import
+function showDupToast(skipped) {
+  showAppToast(skipped.length === 1
+    ? `Skipped duplicate — already in your library: ${skipped[0]}`
+    : `Skipped ${skipped.length} duplicates — already in your library`)
 }
 
 // ---------- toolbar: search + sort ----------

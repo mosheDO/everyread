@@ -24,12 +24,47 @@ export default defineConfig({
           { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },
           { src: 'icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
+        // Android/desktop share sheet: Files → long-press a book → Share →
+        // Everyread. The SW (public/sw-share.js) catches the POST.
+        share_target: {
+          action: '/everyread/share-target/',
+          method: 'POST',
+          enctype: 'multipart/form-data',
+          params: {
+            files: [{
+              name: 'books',
+              accept: [
+                'application/epub+zip', 'application/pdf',
+                'application/x-mobipocket-ebook', 'application/vnd.comicbook+zip',
+                'text/plain', 'text/markdown',
+              ],
+            }],
+          },
+        },
+        // Desktop (Chrome/Edge/ChromeOS): double-clicking a book file offers
+        // Everyread; the app consumes the launch via window.launchQueue.
+        file_handlers: [{
+          action: '/everyread/',
+          accept: {
+            'application/epub+zip': ['.epub'],
+            'application/pdf': ['.pdf'],
+            'application/x-mobipocket-ebook': ['.mobi', '.azw3'],
+            'application/x-fictionbook+xml': ['.fb2'],
+            'application/vnd.comicbook+zip': ['.cbz'],
+            'text/plain': ['.txt'],
+            'text/markdown': ['.md'],
+          },
+          launch_type: 'single-client',
+        }],
       },
       workbox: {
         // precache everything, including the pdf.js worker (.mjs) and foliate chunks
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,mjs,wasm}'],
         navigateFallback: 'index.html',
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+        // share-target POST handler (coexists with the workbox router —
+        // it only matches non-navigation POSTs)
+        importScripts: ['/everyread/sw-share.js'],
         // new builds take over after a single reload instead of lingering
         // until every tab closes (prevents the stale-SW "app is broken" state)
         skipWaiting: true,

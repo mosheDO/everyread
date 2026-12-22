@@ -876,6 +876,87 @@ def sync(p):
     browser.close()
     print(f'SYNC: {len(PASS) - pass_before} checks passed')
 
+# ---------------------------------------------------------------- run 6: intake
+def intake(p):
+    """Share Target (service-worker POST -> Cache Storage -> import) and
+    desktop file handlers (launchQueue consumer)."""
+    import base64, json as _json
+    print('\n[intake] share target + desktop file handlers')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    ctx = browser.new_context()
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+
+    with open(EPUB, 'rb') as f:
+        epub_b64 = base64.b64encode(f.read()).decode()
+    with open(PDF, 'rb') as f:
+        pdf_b64 = base64.b64encode(f.read()).decode()
+
+    # -- A: Android-style share POST, caught by the service worker --
+    page.goto(BASE, wait_until='networkidle')
+    page.reload(wait_until='networkidle')
+    ok('service worker controls the page',
+       page.evaluate("() => !!navigator.serviceWorker.controller"))
+    result = page.evaluate("""async b64 => {
+        const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0))
+        const fd = new FormData()
+        fd.append('books', new File([bytes], 'shared-book.epub',
+            { type: 'application/epub+zip' }))
+        const res = await fetch('/everyread/share-target/', { method: 'POST', body: fd })
+        return { status: res.status, url: res.url }
+    }""", epub_b64)
+    ok('share POST is handled by the service worker',
+       result['status'] == 200 and 'share=1' in result['url'], str(result))
+    # the redirect target imports the shared book and cleans up
+    page.goto(BASE + '?share=1', wait_until='networkidle')
+    page.wait_for_function("() => document.querySelectorAll('.book-card').length === 1",
+                           timeout=20000)
+    ok('shared book lands in the library',
+       'Everyread' in page.locator('.book-title').first.inner_text())
+    page.wait_for_function("() => !location.search.includes('share=')")
+    ok('share URL marker cleaned up', True)
+    left = page.evaluate(
+        "async () => (await caches.open('everyread-share')).match('shared-count')")
+    ok('share cache cleaned up', left is None)
+    page.reload(wait_until='networkidle')  # no double import after cleanup
+    page.wait_for_timeout(800)
+    ok('no duplicate import from the same share', page.locator('.book-card').count() == 1)
+
+    # -- B: desktop file handler via a patched native launchQueue --
+    # (modern Chromium exposes a REAL window.launchQueue object that cannot
+    # be replaced by an init script — patch its setConsumer instead)
+    ctx.add_init_script("""
+window.__calls = [];
+(() => {
+  const lq = window.launchQueue
+  if (!lq) return
+  const native = lq.setConsumer ? lq.setConsumer.bind(lq) : null
+  lq.setConsumer = cb => {
+    window.__calls.push('called')
+    window.__launchConsumer = cb
+    try { native && native(cb) } catch (e) {}
+  }
+})();""")
+    page2 = ctx.new_page()
+    page2.goto(BASE, wait_until='networkidle')
+    ok('file-handler consumer registered',
+       page2.evaluate("() => window.__calls.includes('called')"))
+    page2.evaluate("""async b64 => {
+        const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0))
+        window.__launchConsumer({ files: [{ getFile: async () =>
+            new File([bytes], 'launched.pdf', { type: 'application/pdf' }) }] })
+    }""", pdf_b64)
+    page2.wait_for_function("() => document.querySelectorAll('.book-card').length === 2",
+                            timeout=20000)
+    ok('desktop launch imports the opened book', True)
+    ok('launched book is listed',
+       any('launched' in t for t in page2.locator('.book-title').all_inner_texts()))
+    ok('no page errors during intake flows', errors == [], str(errors[:1]))
+
+    browser.close()
+    print(f'INTAKE: {len(PASS) - pass_before} checks passed')
+
 pass_before = None
 def main():
     global pass_before
@@ -889,6 +970,8 @@ def main():
         duplicates(p)
         pass_before = len(PASS)
         sync(p)
+        pass_before = len(PASS)
+        intake(p)
     print(f'\nALL {len(PASS)} CHECKS PASSED')
 
 if __name__ == '__main__':
