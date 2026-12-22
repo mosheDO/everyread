@@ -1,5 +1,9 @@
-// Everyread — local database (IndexedDB), zero dependencies.
+// Everyread — local database (IndexedDB), zero dependencies. Book files live
+// in OPFS (filestore.js) where available; the `files` store then only points
+// to them: { id, opfs: true, name, type, size }. Otherwise: { id, blob }.
 // Books live on-device. Nothing ever leaves it (until optional sync is added).
+
+import * as filestore from './filestore.js'
 
 const DB_NAME = 'everyread'
 const VERSION = 4
@@ -77,9 +81,74 @@ export async function addBook(file, meta = {}) {
     cover: meta.cover ?? null, // Blob | null
     sha256: meta.sha256 ?? null, // content hash — duplicate detection
   }
-  await tx('books', 'readwrite', s => s.put(record))
-  await tx('files', 'readwrite', s => s.put({ id, blob: file }))
+  // file first, then both rows in one transaction: a failed import can't
+  // leave a card in the library without its book
+  const row = await storeFile(id, file, record)
+  const db = await openDb()
+  try {
+    await new Promise((resolve, reject) => {
+      const t = db.transaction(['books', 'files'], 'readwrite')
+      t.objectStore('books').put(record)
+      t.objectStore('files').put(row)
+      t.oncomplete = () => resolve()
+      t.onerror = t.onabort = () => reject(t.error)
+    })
+  } catch (e) {
+    if (row.opfs) await filestore.removeFile(id)
+    throw e
+  }
   return record
+}
+
+// the engines detect CBZ/FB2 by file name and type, and OPFS keeps neither
+const pointerRow = (id, file, book) => ({
+  id, opfs: true, size: file.size, type: file.type,
+  name: file.name ?? `${book?.title ?? 'book'}.${book?.format ?? ''}`,
+})
+
+/** Store a book file; returns its `files` row (falls back to a blob row). */
+async function storeFile(id, file, book) {
+  if (filestore.supported()) {
+    try {
+      await filestore.putFile(id, file)
+      return pointerRow(id, file, book)
+    } catch (e) {
+      console.warn('everyread: OPFS write failed, using IndexedDB', e)
+    }
+  }
+  return { id, blob: file }
+}
+
+/** Move book files stored as IndexedDB blobs into OPFS, one at a time. The
+ *  blob is replaced only after its copy is verified; on failure it stays and
+ *  the next launch tries again. */
+export async function migrateFilesToOpfs() {
+  if (!filestore.supported()) return
+  const run = async () => {
+    for (const id of await tx('files', 'readonly', s => s.getAllKeys())) {
+      const row = await tx('files', 'readonly', s => s.get(id))
+      if (!row?.blob) continue
+      try {
+        await filestore.putFile(id, row.blob)
+        const next = pointerRow(id, row.blob, await getBook(id))
+        // the book may have been deleted while its file was being copied
+        let swapped = false
+        await tx('files', 'readwrite', s => {
+          const req = s.get(id)
+          req.onsuccess = () => {
+            if (req.result?.blob) { s.put(next); swapped = true }
+          }
+        })
+        if (!swapped) await filestore.removeFile(id)
+      } catch (e) {
+        console.warn('everyread: could not move a book to OPFS, will retry', e)
+      }
+    }
+  }
+  // one tab at a time; a second tab simply skips
+  if (!navigator.locks) return run()
+  return navigator.locks.request('everyread-opfs-migration', { ifAvailable: true },
+    lock => lock && run())
 }
 
 /** Find an existing book with identical content (by SHA-256), if any. */
@@ -120,12 +189,15 @@ export async function getBook(id) {
 
 export async function getFile(id) {
   const row = await tx('files', 'readonly', s => s.get(id))
-  return row?.blob ?? null
+  if (!row?.opfs) return row?.blob ?? null
+  const stored = await filestore.readFile(id)
+  return stored && new File([stored], row.name, { type: row.type })
 }
 
 export async function deleteBook(id) {
   await tx('books', 'readwrite', s => s.delete(id))
   await tx('files', 'readwrite', s => s.delete(id))
+  await filestore.removeFile(id)
   await tx('state', 'readwrite', s => s.delete(id))
   await clearAnnotations(id).catch(() => {})
   await clearBookmarks(id).catch(() => {})

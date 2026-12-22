@@ -135,7 +135,7 @@ users (the e2e suite stubs Google, so CI works without this):
 
 ## Testing
 
-End-to-end browser suite — **134 checks, eight journeys**:
+End-to-end browser suite — **143 checks, nine journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -166,6 +166,9 @@ End-to-end browser suite — **134 checks, eight journeys**:
 - *language*: switch to Hebrew and back (library and reader), RTL shell with
   unchanged page turns, persistence across reload, browser-language default,
   and a phone-width layout check in both languages
+- *storage*: imports land in OPFS and survive a reload, legacy blob libraries
+  migrate at launch and still open (including FB2, which needs its file name),
+  deleting frees the file, and everything works when OPFS is unavailable
 
 `node tests/check_i18n.mjs` (also run in CI) verifies that every language has
 the same keys and that every key used in the app exists.
@@ -179,6 +182,7 @@ a new version is waiting. The database releases its connection on
 python3 tests/make_fixtures.py   # builds tests/fixtures/*.epub|.pdf (once)
 npm run build && npm run preview -- --port 4173 &
 python3 tests/e2e_read.py        # expects the preview server on :4173
+# only some journeys: python3 tests/e2e_read.py <base_url> storage upgrade
 ```
 
 Requires `playwright` + its chromium (`python3 -m playwright install chromium`).
@@ -191,6 +195,7 @@ index.html
     ├── main.js                  app shell: routing, theming, sheet/TOC, slider,
     │                            immersive mode, progress, keyboard nav
     ├── db.js                    IndexedDB (books/files/state) — on-device only
+    ├── filestore.js             book files in OPFS
     ├── i18n.js, i18n/           UI strings per language + shell direction
     ├── library.js               library grid, import (click + drag&drop), delete
     ├── entitlement.js           license JWT verification (Web Crypto)  [Phase 3]
@@ -202,9 +207,13 @@ index.html
     └── styles.css
 ```
 
-**Storage model:** books are stored as Blobs in IndexedDB with
-`navigator.storage.persist()` requested to prevent eviction. Upgrade path:
-OPFS (origin private file system) for large libraries.
+**Storage model:** book files live in OPFS (the origin private file system);
+IndexedDB holds the metadata, reading state and a pointer to each file.
+Libraries from before OPFS migrate in the background at launch — a blob is
+replaced only once its copy is verified. Browsers that can't write OPFS from
+a page keep using IndexedDB blobs. `navigator.storage.persist()` is requested
+to prevent eviction. Migration is one-way: `getFile` in `src/db.js` must keep
+reading both forms, and builds from before OPFS can't open migrated books.
 
 **Privacy model:** nothing is uploaded. Ever. (Optional Phase-3 sync will use
 the user's own Google Drive/Dropbox — same approach ReadEra Premium takes,
