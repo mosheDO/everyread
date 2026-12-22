@@ -9,7 +9,7 @@ Run 2 — mobile journey (iPhone 13 emulation: 390x844, DPR 3, touch):
   no horizontal overflow -> tap-edge page turns -> reader menu sheet ->
   TOC navigation -> font size setting -> immersive toggle -> seek slider.
 
-Usage:  python3 tests/e2e_read.py  [base_url]
+Usage:  python3 tests/e2e_read.py  [base_url] [journey ...]   (default: all)
 Requires: playwright (pip), chromium installed via `python3 -m playwright install chromium`
 """
 import os, sys, time
@@ -1218,25 +1218,147 @@ def language(p):
     browser.close()
     print(f'LANGUAGE: {len(PASS) - pass_before} checks passed')
 
+# ---------------------------------------------------------------- run 9: storage
+# every `files` row, with the size of its OPFS file (None when absent)
+STORED_FILES = """async () => {
+    const rows = await new Promise(res => {
+        const req = indexedDB.open('everyread')
+        req.onsuccess = () => {
+            const db = req.result
+            const r = db.transaction('files', 'readonly').objectStore('files').getAll()
+            r.onsuccess = () => { db.close(); res(r.result) }
+        }
+    })
+    const root = await navigator.storage.getDirectory()
+    const dir = await root.getDirectoryHandle('books', { create: true })
+    const files = {}
+    for await (const [name, h] of dir.entries()) files[name] = (await h.getFile()).size
+    return { rows: rows.map(r => ({ id: r.id, blob: !!r.blob, opfs: !!r.opfs, name: r.name })),
+             files }
+}"""
+
+FB2 = """<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info>
+<genre>prose</genre><author><first-name>Old</first-name><last-name>Author</last-name></author>
+<book-title>Legacy FB2</book-title><lang>en</lang></title-info></description>
+<body><section><title><p>One</p></title><p>fb2 legacy payload</p></section></body>
+</FictionBook>"""
+
+def storage(p):
+    """Book files live in OPFS; legacy IndexedDB blobs migrate at launch;
+    browsers without OPFS keep working from IndexedDB."""
+    print('\n[storage] OPFS book files + migration')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    ctx = browser.new_context(locale='en-US')
+    page = ctx.new_page()
+    page.set_default_timeout(20000)
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(BASE, wait_until='networkidle')
+    page.evaluate("() => localStorage.setItem('everyread-auto-resume', '0')")
+
+    page.set_input_files('#file-input', EPUB)
+    page.wait_for_selector('.book-card')
+    st = page.evaluate(STORED_FILES)
+    row = st['rows'][0]
+    ok('import lands in OPFS, not in IndexedDB',
+       row['opfs'] and not row['blob']
+       and st['files'].get(row['id']) == os.path.getsize(EPUB), str(st))
+    page.reload(wait_until='networkidle')
+    page.locator('.book-card').first.click()
+    page.wait_for_selector('#reader-view[data-ready]')
+    page.wait_for_function("() => (%s)().includes('Chapter 1')" % READER_TEXT)
+    ok('book opens from OPFS after a reload', True)
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#library-view:not([hidden])')
+
+    page.on('dialog', lambda d: d.accept())
+    page.locator('.book-card').first.hover()
+    page.locator('.card-delete').first.click()
+    page.wait_for_function("() => !document.querySelector('.book-card')")
+    ok('deleting a book frees its OPFS file', page.evaluate(STORED_FILES)['files'] == {})
+
+    # plant a pre-OPFS library: blobs in IndexedDB
+    page.evaluate("""fb2 => new Promise((res, rej) => {
+        const req = indexedDB.open('everyread')
+        req.onsuccess = () => {
+            const db = req.result
+            const t = db.transaction(['books', 'files'], 'readwrite')
+            const add = (id, title, format, blob) => {
+                t.objectStore('books').put({ id, title, author: '', format,
+                    size: blob.size, addedAt: 1, cover: null })
+                t.objectStore('files').put({ id, blob })
+            }
+            add('old-txt', 'Legacy Text', 'txt',
+                new Blob(['legacy text payload'], { type: 'text/plain' }))
+            // no MIME type, like most real FB2 files: only the name tells
+            add('old-fb2', 'Legacy FB2', 'fb2', new File([fb2], 'legacy.fb2'))
+            t.oncomplete = () => { db.close(); res() }
+            t.onerror = () => rej(t.error)
+        }
+    })""", FB2)
+    page.reload(wait_until='networkidle')
+    page.wait_for_function(
+        "async () => { const s = await (%s)();"
+        " return s.rows.length === 2 && s.rows.every(r => r.opfs && !r.blob) }" % STORED_FILES)
+    st = page.evaluate(STORED_FILES)
+    ok('legacy blob library migrates at launch',
+       st['files'] == {'old-txt': 19, 'old-fb2': len(FB2.encode())}, str(st['files']))
+    page.locator('.book-card').filter(has_text='Legacy Text').click()
+    page.wait_for_selector('.text-scroll')
+    ok('migrated text book opens intact',
+       page.locator('.text-scroll').inner_text() == 'legacy text payload')
+    page.wait_for_selector('#reader-view[data-ready]')
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#library-view:not([hidden])')
+    page.locator('.book-card').filter(has_text='Legacy FB2').click()
+    page.wait_for_selector('#reader-view[data-ready]')
+    page.wait_for_function("() => (%s)().includes('fb2 legacy payload')" % READER_TEXT)
+    ok('migrated FB2 opens (file name preserved)', True)
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#library-view:not([hidden])')
+
+    # a file that vanished must say so instead of doing nothing
+    page.evaluate("""async () => (await (await navigator.storage.getDirectory())
+        .getDirectoryHandle('books')).removeEntry('old-txt')""")
+    page.locator('.book-card').filter(has_text='Legacy Text').click()
+    page.wait_for_selector('#dup-toast:not([hidden])')
+    ok('a missing file is reported', visible(page, '#library-view'),
+       page.locator('#dup-toast').inner_text())
+    ok('no page errors during storage flow', errors == [], str(errors[:1]))
+    ctx.close()
+
+    # OPFS unavailable: imports fall back to IndexedDB
+    ctx = browser.new_context(locale='en-US')
+    ctx.add_init_script("StorageManager.prototype.getDirectory ="
+                        " () => Promise.reject(new DOMException('no', 'SecurityError'))")
+    page = ctx.new_page()
+    page.goto(BASE, wait_until='networkidle')
+    page.set_input_files('#file-input', EPUB)
+    page.wait_for_selector('.book-card')
+    page.locator('.book-card').first.click()
+    page.wait_for_selector('#reader-view[data-ready]')
+    page.wait_for_function("() => (%s)().includes('Chapter 1')" % READER_TEXT)
+    ok('without OPFS, import and reading still work', True)
+
+    browser.close()
+    print(f'STORAGE: {len(PASS) - pass_before} checks passed')
+
 pass_before = None
 def main():
     global pass_before
+    journeys = [desktop, mobile, upgrade, duplicates, sync, intake, resume,
+                language, storage]
+    wanted = sys.argv[2:]
+    unknown = set(wanted) - {j.__name__ for j in journeys}
+    if unknown:
+        sys.exit(f'unknown journeys: {", ".join(sorted(unknown))}')
     with sync_playwright() as p:
-        desktop(p)
-        pass_before = len(PASS)
-        mobile(p)
-        pass_before = len(PASS)
-        upgrade(p)
-        pass_before = len(PASS)
-        duplicates(p)
-        pass_before = len(PASS)
-        sync(p)
-        pass_before = len(PASS)
-        intake(p)
-        pass_before = len(PASS)
-        resume(p)
-        pass_before = len(PASS)
-        language(p)
+        for journey in journeys:
+            if wanted and journey.__name__ not in wanted:
+                continue
+            pass_before = len(PASS)
+            journey(p)
     print(f'\nALL {len(PASS)} CHECKS PASSED')
 
 if __name__ == '__main__':

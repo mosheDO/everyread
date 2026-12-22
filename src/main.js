@@ -230,8 +230,12 @@ async function pickEngine(file, format) {
 
 async function openBook(id) {
   const book = await db.getBook(id)
-  const file = await db.getFile(id)
-  if (!book || !file) return
+  if (!book) return
+  const file = await db.getFile(id).catch(e => {
+    console.error('everyread: could not read the book file', e)
+    return null
+  })
+  if (!file) return showAppToast(t('file_missing'))
   const state = await db.getState(id)
 
   libraryView.hidden = true
@@ -1311,7 +1315,11 @@ db.requestPersistence()
 render()
 syncBtn.hidden = !isPremium() // premium preview: visible to all until licensing lands
 pickUpSharedFiles()
-maybeAutoResume().catch(e => console.error('everyread: auto-resume failed', e))
-// one-time: give pre-hash library records their content hashes so duplicate
-// detection covers books imported before this feature existed
-db.backfillHashes().catch(() => {})
+// Background upkeep waits until the reader's own book is open: move legacy
+// blobs to OPFS, then hash pre-hash records so duplicate detection covers them.
+maybeAutoResume()
+  .catch(e => console.error('everyread: auto-resume failed', e))
+  .then(() => db.migrateFilesToOpfs())
+  .catch(e => console.error('everyread: moving books to OPFS failed', e))
+  .then(() => db.backfillHashes())
+  .catch(() => {})
