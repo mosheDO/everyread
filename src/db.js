@@ -2,7 +2,7 @@
 // Books live on-device. Nothing ever leaves it (until optional sync is added).
 
 const DB_NAME = 'everyread'
-const VERSION = 3
+const VERSION = 4
 
 let dbPromise = null
 
@@ -32,6 +32,10 @@ function openDb() {
       // v3: duplicate detection — content-hash index on books
       const books = req.transaction.objectStore('books')
       if (!books.indexNames.contains('sha256')) books.createIndex('sha256', 'sha256')
+      // v4: daily reading-time buckets — streaks & "today" stats
+      if (!db.objectStoreNames.contains('stats')) {
+        db.createObjectStore('stats', { keyPath: 'day' })
+      }
     }
     req.onsuccess = () => {
       const db = req.result
@@ -184,6 +188,46 @@ export async function clearAnnotations(bookId) {
     t.oncomplete = () => resolve()
     t.onerror = () => reject(t.error)
   })
+}
+
+// ---------- reading stats (daily buckets) ----------
+
+const dayKey = (d = new Date()) => d.toISOString().slice(0, 10)
+
+/** Add reading seconds to today's bucket. */
+export async function addReadingSeconds(seconds) {
+  if (!(seconds > 0)) return
+  const db = await openDb()
+  const day = dayKey()
+  return new Promise((resolve, reject) => {
+    const t = db.transaction('stats', 'readwrite')
+    const store = t.objectStore('stats')
+    const req = store.get(day)
+    req.onsuccess = () => {
+      const rec = req.result ?? { day, seconds: 0 }
+      rec.seconds += seconds
+      store.put(rec)
+    }
+    t.oncomplete = () => resolve()
+    t.onerror = () => reject(t.error)
+  })
+}
+
+/** All daily buckets, oldest first: [{day, seconds}] */
+export async function listStatsDays() {
+  const days = (await tx('stats', 'readonly', s => s.getAll())) || []
+  return days.sort((a, b) => a.day < b.day ? -1 : 1)
+}
+
+/** Reading streak: consecutive days (ending today or yesterday) with reading. */
+export function computeStreak(days) {
+  const read = new Set(days.filter(d => (d.seconds ?? 0) > 0).map(d => d.day))
+  const key = d => d.toISOString().slice(0, 10)
+  const cur = new Date()
+  if (!read.has(key(cur))) cur.setDate(cur.getDate() - 1) // today not read yet
+  let streak = 0
+  while (read.has(key(cur))) { streak++; cur.setDate(cur.getDate() - 1) }
+  return streak
 }
 
 // ---------- bookmarks ----------

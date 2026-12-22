@@ -286,6 +286,9 @@ async function openBook(id) {
         && document.visibilityState === 'visible' && !readerView.hidden) {
       readSeconds += delta
       updateReadingTimeRow()
+      // daily bucket for streaks ("today" reading) — fire and forget
+      db.addReadingSeconds(delta).catch(() => {})
+      updateStatsRow().catch(() => {})
     }
   }
   // tick + report current accumulated seconds (used by closeBook's final flush)
@@ -1151,6 +1154,23 @@ syncRestoreBtn.addEventListener('click', async () => {
 function refreshLastSync() {
   const last = localStorage.getItem('everyread-last-sync')
   syncLastEl.textContent = last ? `Last sync: ${new Date(+last).toLocaleString()}` : ''
+}
+
+// ---------- reading streak display ----------
+const statsRow = document.getElementById('stats-streak')
+const fmtMinutes = s => s < 3600 ? `${Math.max(1, Math.round(s / 60))}m`
+  : `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m`
+
+async function updateStatsRow() {
+  if (!statsRow) return
+  const days = await db.listStatsDays().catch(() => [])
+  if (!days.length) { statsRow.textContent = '—'; return }
+  const today = new Date().toISOString().slice(0, 10)
+  const todaySecs = days.find(d => d.day === today)?.seconds ?? 0
+  const streak = db.computeStreak(days)
+  statsRow.textContent = todaySecs > 0
+    ? `${fmtMinutes(todaySecs)} today · ${streak}-day streak`
+    : streak > 0 ? `${streak}-day streak` : '—'
 }
 
 // ---------- incoming books: share target + desktop file launches ----------
