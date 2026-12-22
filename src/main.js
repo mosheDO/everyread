@@ -160,7 +160,30 @@ let readingInterval = null
 // ---------- library <-> reader ----------
 
 initLibrary({ onOpen: openBook })
-backBtn.addEventListener('click', closeBook)
+backBtn.addEventListener('click', requestCloseBook)
+
+// ---------- Android back-button navigation ----------
+// Opening a book pushes a history entry, so the hardware/gesture back
+// closes UI layers first and returns to the library instead of exiting.
+window.addEventListener('popstate', e => {
+  if (readerView.hidden) return
+  // a sheet or popup is open: back just closes it, staying in the book
+  if (!readerSheet.hidden || !dictPop.hidden || !footnotePop.hidden) {
+    closeSheet()
+    closeDictPop()
+    closeFootnotePop()
+    history.pushState({ everyread: 'reader' }, '')
+    return
+  }
+  if (e.state?.everyread !== 'reader') doCloseBook()
+})
+
+/** UI-initiated close (back arrow / Escape): go through the history stack
+ *  so the entry count stays consistent; popstate performs the close. */
+function requestCloseBook() {
+  if (!readerView.hidden) history.back()
+  else doCloseBook()
+}
 
 async function pickEngine(file, format) {
   if (format === 'pdf') {
@@ -184,6 +207,8 @@ async function openBook(id) {
   libraryView.hidden = true
   readerView.hidden = false
   readerView.classList.remove('immersive')
+  // one history entry per book-open: Android back returns here, not out
+  history.pushState({ everyread: 'reader' }, '')
   readerTitle.textContent = book.title
   readerProgress.textContent = ''
   slider.value = Math.round((state?.fraction ?? 0) * 1000)
@@ -326,7 +351,7 @@ async function openBook(id) {
   readerView.dataset.ready = '1'
 }
 
-async function closeBook() {
+async function doCloseBook() {
   // flush accumulated reading time into the pending state patch before writing
   if (activeBookId != null && engine && readingTickFn) {
     pendingPatch = { ...(pendingPatch ?? {}), readSeconds: readingTickFn() }
@@ -383,7 +408,7 @@ document.addEventListener('keydown', e => {
     case 'ArrowRight': case 'PageDown': case ' ': engine.next(); e.preventDefault(); break
     case 'Escape':
       if (!readerSheet.hidden) closeSheet()
-      else closeBook()
+      else requestCloseBook()
       break
   }
 })
@@ -1153,6 +1178,27 @@ if ('launchQueue' in window) {
     }
   })
 }
+
+// ---------- never lose the last page turn ----------
+// Progress writes are debounced 400ms; a phone can freeze the app inside
+// that window (screen off / app switch). Flush the moment we're hidden or
+// unloading, so the saved position is always the one the reader saw last.
+async function flushStateNow() {
+  clearTimeout(saveTimer)
+  if (activeBookId == null || !engine) return
+  if (readingTickFn) {
+    pendingPatch = { ...(pendingPatch ?? {}), readSeconds: readingTickFn() }
+  }
+  if (!pendingPatch) return
+  const patch = pendingPatch
+  pendingPatch = null
+  try { await db.saveState(activeBookId, patch) }
+  catch (e) { console.error('everyread: failed to flush reading state', e) }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushStateNow()
+})
+window.addEventListener('pagehide', flushStateNow)
 
 // ---------- boot ----------
 
