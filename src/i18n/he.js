@@ -72,6 +72,11 @@ export default {
     day_streak: n => n === 1 ? 'רצף של יום אחד' : n === 2 ? 'רצף של יומיים' : `רצף של ${n} ימים`,
     translate_into: 'שפת התרגום',
     immersive_hint: 'הקישו במרכז העמוד כדי להסתיר את הסרגלים; הקישו שוב כדי להציג אותם.',
+    guide_title: 'דפדוף בספר', guide_show: 'איך מדפדפים?',
+    guide_prev: 'העמוד הקודם', guide_next: 'העמוד הבא',
+    guide_center: 'הצגה או הסתרה של הסרגלים',
+    guide_tap: 'הקישו על שולי העמוד.', guide_swipe: 'אפשר גם להחליק הצידה.',
+    guide_got_it: 'הבנתי',
 
     // text selection, dictionary, translation
     sel_highlight: 'הדגשה', sel_highlight_title: 'הדגשת הטקסט',

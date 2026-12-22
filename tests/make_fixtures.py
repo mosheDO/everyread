@@ -125,6 +125,26 @@ with zipfile.ZipFile(OUT_EPUB, 'w') as z:
         z.writestr(f'OEBPS/chapter{i}.xhtml', ch)
 print('EPUB:', OUT_EPUB, os.path.getsize(OUT_EPUB), 'bytes')
 
+# ---------------- Hebrew EPUB ----------------
+# Deliberately declares NO page-progression-direction (like many real Hebrew
+# EPUBs): the reader must work out the direction from the language.
+OUT_HE = os.path.join(os.path.dirname(__file__), 'fixtures', 'test-hebrew.epub')
+HE_PARA = '<p>זוהי פסקה {i} בפרק {n} של ספר הבדיקה. היא קיימת כדי לוודא שדפדוף בספר עברי מתקדם לכיוון הנכון, מימין לשמאל, גם בהקשה וגם בהחלקה.</p>'
+with zipfile.ZipFile(OUT_HE, 'w') as z:
+    z.writestr(zipfile.ZipInfo('mimetype'), 'application/epub+zip',
+               compress_type=zipfile.ZIP_STORED)
+    z.writestr('META-INF/container.xml', CONTAINER)
+    z.writestr('OEBPS/content.opf', OPF.format(
+        title='ספר בדיקה', author='מחבר', manifest_items=manifest_items,
+        spine_items=spine_items).replace('<dc:language>en<', '<dc:language>he<'))
+    z.writestr('OEBPS/nav.xhtml', NAV)
+    z.writestr('OEBPS/toc.ncx', NCX.format(title='ספר בדיקה', nav_points=nav_points))
+    z.writestr('OEBPS/style.css', STYLE)
+    for n in range(1, 4):
+        z.writestr(f'OEBPS/chapter{n}.xhtml', CHAPTER.format(n=n, paragraphs='\n'.join(
+            HE_PARA.format(i=i, n=n) for i in range(1, 21))))
+print('EPUB:', OUT_HE, os.path.getsize(OUT_HE), 'bytes')
+
 # ---------------- minimal valid 2-page PDF ----------------
 def make_pdf():
     objs = []

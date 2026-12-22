@@ -73,6 +73,11 @@ export default {
     day_streak: n => `${n}-day streak`,
     translate_into: 'Translate into',
     immersive_hint: 'Tap the middle of the page to hide the bars; tap again to show them.',
+    guide_title: 'Turning pages', guide_show: 'Show me how',
+    guide_prev: 'Previous page', guide_next: 'Next page',
+    guide_center: 'Show or hide the bars',
+    guide_tap: 'Tap the edges of the page.', guide_swipe: 'You can also swipe sideways.',
+    guide_got_it: 'Got it',
 
     // text selection, dictionary, translation
     sel_highlight: 'Highlight', sel_highlight_title: 'Mark this text',

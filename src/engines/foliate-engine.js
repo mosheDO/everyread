@@ -10,17 +10,18 @@ import { tf } from '../i18n.js'
 /**
  * Open a book file in a container.
  * Returns an engine handle:
- *   { metadata, getTOC, prev, next, goTo, goToFraction, setTheme, adjustFont,
+ *   { metadata, getTOC, prev, next, goLeft, goRight, isRTL, goTo, goToFraction, setTheme, adjustFont,
  *     search, selectMatch, clearSearch, addAnnotation, deleteAnnotation,
  *     getLocation, initTTS, getTTS, destroy, engineKind: 'foliate' }
- * Callbacks: onRelocate, onCenterTap, onSelection (text selected / cleared),
+ * Callbacks: onRelocate, onCenterTap, onKeydown (keys pressed in the book),
+ *    onSelection (text selected / cleared),
  *   onAnnotationClick (existing highlight tapped), onOverlayReady (section
  *   doc ready — main re-draws persisted annotations).
  */
 export async function createFoliateReader({
   container, file, locator, theme, fontScale = 1, pageNumberMode = 'book',
   onRelocate, onCenterTap, onSelection, onAnnotationClick, onOverlayReady,
-  onFootnotePrepare, onFootnote,
+  onFootnotePrepare, onFootnote, onKeydown,
 }) {
   const book = await makeBook(file)
   // single page on every screen size: pre-paginated books (CBZ, fixed-layout
@@ -45,40 +46,84 @@ export async function createFoliateReader({
     r.setAttribute('margin', '20px')       // px page margin (top/bottom rows)
     r.setAttribute('max-inline-size', '640px') // px — readable line length
     r.setAttribute('max-column-count', '1')  // ONE page: big screens and phones alike
+    // slide between pages, unless the reader asked for less motion
+    r.toggleAttribute('animated', !matchMedia('(prefers-reduced-motion: reduce)').matches)
+  }
+
+  // ---- page turns: the paginator silently DROPS a turn requested while
+  // another is in progress, so quick taps used to get lost. Queue them (a few
+  // at most, so a held-down key doesn't keep turning after release).
+  const MAX_QUEUED_TURNS = 3
+  let queuedTurns = 0
+  let turnChain = Promise.resolve()
+  const turn = dir => {
+    if (queuedTurns > MAX_QUEUED_TURNS) return turnChain
+    queuedTurns++
+    turnChain = turnChain.then(async () => {
+      // a swipe or wheel turn may hold the paginator's lock
+      for (let i = 0; i < 40 && view.renderer?.locked; i++)
+        await new Promise(r => setTimeout(r, 25))
+      await (dir > 0 ? view.next() : view.prev())
+    }).catch(() => {}).finally(() => { queuedTurns-- })
+    return turnChain
+  }
+
+  // Right-to-left books (Hebrew, Arabic, manga) advance toward the LEFT.
+  // Many Hebrew EPUBs declare no page direction: use their text's direction.
+  let contentRTL = false
+  const isRTL = () => book.dir === 'rtl' || (book.dir !== 'ltr' && contentRTL)
+  const turnToward = side => turn((side === 'right') !== isRTL() ? 1 : -1)
+
+  // brief glow on the tapped edge: confirms the tap was received
+  const flashEdge = side => {
+    const el = document.createElement('div')
+    el.className = `tap-flash ${side}`
+    el.addEventListener('animationend', () => el.remove())
+    container.append(el)
   }
 
   // ---- tap-to-turn (foliate renders sections in iframes, so taps must be
   // captured per section document; swipes are left to the paginator) ----
-  // NOTE: each section is laid out as a horizontal COLUMN STRIP — the iframe's
-  // own viewport can be thousands of px wide (8970px on a phone), so plain
-  // clientX-vs-viewport math is wrong. The paginator exposes the visible
-  // window in strip coordinates (`start`/`end`/`size`) — use those.
+  // NOTE: each section is laid out as a horizontal COLUMN STRIP — the iframe
+  // can be thousands of px wide and slides as pages turn, so the doc's own
+  // clientX says nothing about where on the screen the finger is. Map it
+  // through the iframe's current rect (scaled in fixed-layout books).
+  const TAP_SLOP = 12 // px — keep in sync with paginator.js #onTouchEnd
+  const TAP_MS = 500  // a longer press is a text selection
+  const visualX = (doc, e) => {
+    const frame = doc.defaultView.frameElement
+    const fr = frame.getBoundingClientRect()
+    const scale = frame.offsetWidth ? fr.width / frame.offsetWidth : 1
+    return fr.left + e.clientX * scale - view.getBoundingClientRect().left
+  }
+  const hasSelection = doc => {
+    const sel = doc.getSelection()
+    return !!sel && !sel.isCollapsed && !!sel.toString().trim()
+  }
   const attachTap = doc => {
     if (doc.__erTapped) return
     doc.__erTapped = true
-    let sx = 0, sy = 0, st = 0, id = -1
+    let start = null
     doc.addEventListener('pointerdown', e => {
       if (!e.isPrimary) return
-      sx = e.clientX; sy = e.clientY; st = Date.now(); id = e.pointerId
+      // travel is measured in screen coords: the page moves under the finger
+      start = { id: e.pointerId, t: Date.now(), sx: e.screenX, sy: e.screenY,
+        x: visualX(doc, e), selecting: hasSelection(doc) }
     }, { passive: true })
+    doc.addEventListener('pointercancel', () => { start = null }, { passive: true })
     doc.addEventListener('pointerup', e => {
-      if (e.pointerId !== id) return
-      id = -1
-      if (Date.now() - st > 300) return              // long press: ignore
-      if (Math.hypot(e.clientX - sx, e.clientY - sy) > 12) return // swipe: paginator's
+      if (e.pointerId !== start?.id) return
+      const { t, sx, sy, x, selecting } = start
+      start = null
+      if (Date.now() - t > TAP_MS) return
+      if (Math.hypot(e.screenX - sx, e.screenY - sy) > TAP_SLOP) return // swipe
+      if (selecting || hasSelection(doc)) return     // making or clearing a selection
       if (e.target.closest?.('a[href]')) return      // links: view handles them
-      // Zone detection must NOT use clientX: foliate lays each section out
-      // as a column strip, and the doc's clientX accumulates the strip's
-      // scroll offset (a tap at the same visual spot yields different clientX
-      // per page). Instead use screenX — physical pixels, identical in the
-      // section doc and the app document — mapped onto the view's rect.
-      const rect = view.getBoundingClientRect()
-      // screen coords share one physical space across documents:
-      // inner e.screenX = outer window.screenX + visual offset within the view
-      const visualX = e.screenX - window.screenX - rect.left
-      if (visualX < rect.width * 0.25) view.prev()
-      else if (visualX > rect.width * 0.75) view.next()
-      else onCenterTap?.()
+      const { width } = view.getBoundingClientRect()
+      const side = x < width * 0.25 ? 'left' : x > width * 0.75 ? 'right' : null
+      if (!side) return onCenterTap?.()
+      flashEdge(side)
+      turnToward(side)
     }, { passive: true })
   }
   // ---- wheel-to-turn: same iframe caveat as taps — attach per section doc.
@@ -160,9 +205,13 @@ export async function createFoliateReader({
 
   // register BEFORE open(): the first section may load during init()
   view.addEventListener('load', ({ detail: { doc } }) => {
+    if (doc.body) contentRTL = doc.defaultView?.getComputedStyle(doc.body).direction === 'rtl'
     attachTap(doc)
     attachWheel(doc, doc)
     attachSelection(doc)
+    // touching the page moves focus into its iframe, whose key events never
+    // reach the app document: hand them over
+    doc.addEventListener('keydown', e => onKeydown?.(e))
   })
   attachWheel(view.ownerDocument, view, true) // wheel on the view (blank spots)
 
@@ -348,8 +397,16 @@ export async function createFoliateReader({
     },
     async getCover() { return book?.getCover?.() ?? null },
     getTOC() { return book?.toc ?? [] },
-    prev: () => view.prev(),
-    next: () => view.next(),
+    prev: () => turn(-1),
+    next: () => turn(1),
+    // toward a side of the screen: follows the book's reading direction
+    goLeft: () => turnToward('left'),
+    goRight: () => turnToward('right'),
+    isRTL,
+    // complete a page turn that is still sliding (reports its position)
+    settle: () => view.renderer?.finishTurn?.(),
+    // ...and, at a chapter's edge, the loading of the next one
+    turnDone: () => view.renderer?.turnDone,
     goTo: target => view.goTo(target),
     goToFraction: frac => view.goToFraction(frac),
     // jump to a search match and select it on the page

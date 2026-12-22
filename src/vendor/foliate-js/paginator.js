@@ -16,14 +16,25 @@ const debounce = (f, wait, immediate) => {
 
 const lerp = (min, max, x) => x * (max - min) + min
 const easeOutQuad = x => 1 - (1 - x) * (1 - x)
-const animate = (a, b, duration, ease, render) => new Promise(resolve => {
-    let start
+// EVERYREAD PATCH: `onStart` receives a function that jumps to the end
+const animate = (a, b, duration, ease, render, onStart) => new Promise(resolve => {
+    let start, finished = false
+    onStart?.(() => {
+        if (finished) return
+        finished = true
+        render(b)
+        resolve()
+    })
     const step = now => {
+        if (finished) return
         start ??= now
         const fraction = Math.min(1, (now - start) / duration)
         render(lerp(a, b, ease(fraction)))
         if (fraction < 1) requestAnimationFrame(step)
-        else resolve()
+        else {
+            finished = true
+            resolve()
+        }
     }
     requestAnimationFrame(step)
 })
@@ -447,6 +458,9 @@ export class Paginator extends HTMLElement {
     #scrollBounds
     #touchState
     #touchScrolled
+    #finishAnimation
+    #animation // settles once the animated turn has been reported
+    #turn // settles once the whole turn is done, next section included
     #lastVisibleRange
     constructor() {
         super()
@@ -835,29 +849,49 @@ export class Paginator extends HTMLElement {
             this.containerPosition + delta))
     }
 
-    snap(vx, vy) {
+    // EVERYREAD PATCH: complete a sliding page turn right now, so its position
+    // is reported (and can be saved) before the app is hidden or closed
+    async finishTurn() {
+        this.#finishAnimation?.()
+        await this.#animation
+    }
+    get turnDone() {
+        return this.#turn
+    }
+    // EVERYREAD PATCH: whether a page turn is in progress (turns requested
+    // meanwhile are dropped, so callers can wait for it)
+    get locked() {
+        return this.#locked
+    }
+    // EVERYREAD PATCH: `step` (-1 | 1) forces a move of exactly one page from
+    // where the gesture began; navigation is locked until the snap settles
+    snap(vx, vy, step = 0) {
         const velocity = this.#vertical ? vy : vx
         const [offset, a, b] = this.#scrollBounds
         const { start, end, pages, size } = this
         const min = Math.abs(offset) - a
         const max = Math.abs(offset) + b
         const d = velocity * (this.#rtl ? -size : size)
-        const page = Math.floor(
-            Math.max(min, Math.min(max, (start + end) / 2
-                + (isNaN(d) ? 0 : d))) / size)
+        const target = step
+            ? Math.abs(offset) + size / 2 + (step < 0 ? -a : b)
+            : Math.max(min, Math.min(max, (start + end) / 2
+                + (isNaN(d) ? 0 : d)))
+        const page = Math.floor(target / size)
 
-        this.#scrollToPage(page, 'snap').then(() => {
+        this.#locked = true
+        this.#turn = this.#scrollToPage(page, 'snap').then(() => {
             const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
             if (dir) return this.#goTo({
                 index: this.#adjacentIndex(dir),
                 anchor: dir < 0 ? () => 1 : () => 0,
             })
-        })
+        }).finally(() => this.#locked = false)
     }
     #onTouchStart(e) {
         const touch = e.changedTouches[0]
         this.#touchState = {
             x: touch?.screenX, y: touch?.screenY,
+            x0: touch?.screenX, y0: touch?.screenY,
             t: e.timeStamp,
             vx: 0, xy: 0,
         }
@@ -879,6 +913,11 @@ export class Paginator extends HTMLElement {
         e.preventDefault()
         const touch = e.changedTouches[0]
         const x = touch.screenX, y = touch.screenY
+        // EVERYREAD PATCH: don't fight a page turn that is still in progress
+        if (this.#locked) {
+            Object.assign(state, { x, y, x0: x, y0: y, t: e.timeStamp, vx: 0, vy: 0 })
+            return
+        }
         const dx = state.x - x, dy = state.y - y
         const dt = e.timeStamp - state.t
         state.x = x
@@ -901,8 +940,20 @@ export class Paginator extends HTMLElement {
         // at this point I'm basically throwing `requestAnimationFrame` at
         // anything that doesn't work
         requestAnimationFrame(() => {
-            if (globalThis.visualViewport.scale === 1)
-                this.snap(this.#touchState.vx, this.#touchState.vy)
+            // EVERYREAD PATCH: a tap already started a page turn — snapping now
+            // would pull the page back mid-animation
+            if (this.#locked) return
+            if (globalThis.visualViewport.scale !== 1) return
+            const { x, y, x0, y0, vx, vy } = this.#touchState
+            const dx = x0 - x, dy = y0 - y
+            // a wobbly tap is not a swipe: settle back on the current page
+            if (Math.hypot(dx, dy) <= 12) return this.snap(0, 0)
+            // a clear swipe always moves one page, however slow it ended —
+            // unless the finger was heading back when it lifted
+            const [main, cross, v] = this.#vertical ? [dy, dx, vy] : [dx, dy, vx]
+            const swiped = Math.abs(main) >= 40 && Math.abs(main) > Math.abs(cross)
+                && !(v * main < 0)
+            this.snap(vx, vy, swiped ? Math.sign(main) * (this.#rtl ? -1 : 1) : 0)
         })
     }
     // allows one to process rects as if they were LTR and horizontal
@@ -940,9 +991,10 @@ export class Paginator extends HTMLElement {
         }
         // FIXME: vertical-rl only, not -lr
         if (this.scrolled && this.#vertical) offset = -offset
-        if ((reason === 'snap' || smooth) && this.hasAttribute('animated')) return animate(
-            this.containerPosition, offset, 300, easeOutQuad,
+        if ((reason === 'snap' || smooth) && this.hasAttribute('animated')) return this.#animation = animate(
+            this.containerPosition, offset, 200, easeOutQuad,
             x => this.containerPosition = x,
+            finish => this.#finishAnimation = finish,
         ).then(() => {
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
             this.#afterScroll(reason)
@@ -992,6 +1044,12 @@ export class Paginator extends HTMLElement {
             this.start - size, this.end - size, this.#getRectMapper())
     }
     #afterScroll(reason) {
+        // EVERYREAD PATCH: a turn past a section's edge first lands on its blank
+        // spacer page, then loads the next section. That is not a reading
+        // position: reporting it would save a CFI meaning "start of section".
+        if (!this.scrolled && (reason === 'page' || reason === 'snap')
+        && (this.page <= 0 || this.page >= this.pages - 1)
+        && this.#adjacentIndex(this.page <= 0 ? -1 : 1) != null) return
         const range = this.#getVisibleRange()
         // PATCH (vendored): skip while the current section doc isn't ready
         // (range is null); the post-load render/expand cycle emits the relocate.
@@ -1106,11 +1164,15 @@ export class Paginator extends HTMLElement {
         if (this.#locked) return
         this.#locked = true
         const prev = dir === -1
-        const shouldGo = await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))
-        if (shouldGo) await this.#goTo({
-            index: this.#adjacentIndex(dir),
-            anchor: prev ? () => 1 : () => 0,
-        })
+        const turn = async () => {
+            const shouldGo = await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))
+            if (shouldGo) await this.#goTo({
+                index: this.#adjacentIndex(dir),
+                anchor: prev ? () => 1 : () => 0,
+            })
+            return shouldGo
+        }
+        const shouldGo = await (this.#turn = turn())
         if (shouldGo || !this.hasAttribute('animated')) await wait(100)
         this.#locked = false
     }

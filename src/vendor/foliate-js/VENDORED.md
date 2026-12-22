@@ -19,3 +19,21 @@ The upstream README states the API is unstable and recommends vendoring/submodul
    aborting the load continuation (pixels painted natively, but contents
    never registered: no 'load' events, empty `getContents()`, dead taps).
    Patches: `if (!doc?.body) return null` / `if (!range) return`.
+
+3. `paginator.js` — reliable touch page turns (marked `EVERYREAD PATCH`):
+   - `#onTouchEnd` always snapped to the page under the current scroll offset.
+     After a tap that turned the page, that ran mid-animation and pulled the
+     page straight back, so `animated` could not be used at all. Patch: no snap
+     (and no finger scrolling) while a turn is in progress.
+   - Travel is measured over the whole gesture: up to 12px settles back (a
+     wobbly tap), 40px or more moves exactly one page. Upstream only looked at
+     the last movement's velocity, so short or paused swipes were ignored.
+   - `snap()` holds the navigation lock until it settles; new `locked` getter
+     lets the app queue taps instead of having them dropped.
+   - `finishTurn()` completes a sliding turn at once, so the position is saved
+     when the app is hidden mid-slide; `turnDone` also covers loading the next
+     section.
+   - `#afterScroll` no longer reports the blank spacer page at a section's edge
+     as a position (its CFI resolves to the section start, so saving it lost
+     the reader's place).
+   - Slide duration 300ms → 200ms.

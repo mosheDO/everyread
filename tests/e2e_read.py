@@ -20,6 +20,7 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:4173'
 HERE = os.path.dirname(os.path.abspath(__file__))
 EPUB = os.path.join(HERE, 'fixtures', 'test-book.epub')
 PDF = os.path.join(HERE, 'fixtures', 'test-doc.pdf')
+HEBREW = os.path.join(HERE, 'fixtures', 'test-hebrew.epub')
 SHOTS = os.environ.get('EVERYREAD_SHOTS', '/tmp/opencode/readera-work')
 os.makedirs(SHOTS, exist_ok=True)
 
@@ -508,6 +509,7 @@ def mobile(p):
     print('\n[mobile] iPhone 13 emulation')
     browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
     ctx = browser.new_context(**p.devices['iPhone 13'], locale='en-US')
+    ctx.add_init_script("localStorage.setItem('everyread-guide-seen', '1')")
     page = ctx.new_page()
     page.set_default_timeout(20000)
 
@@ -1002,6 +1004,7 @@ def resume(p):
     print('\n[resume] exact position restore + viewport stability')
     browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
     ctx = browser.new_context(**p.devices['iPhone 13'], locale='en-US')
+    ctx.add_init_script("localStorage.setItem('everyread-guide-seen', '1')")
     page = ctx.new_page()
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
@@ -1029,9 +1032,9 @@ def resume(p):
     # written to the database the moment the app is hidden (phones freeze
     # inside that window — this is the "wrong page on return" race)
     page.keyboard.press('ArrowRight')
-    time.sleep(0.15)          # inside the 400ms debounce
-    page.evaluate("() => document.dispatchEvent(new Event('pagehide'))")
-    page.wait_for_timeout(300)  # the async IDB write settles
+    time.sleep(0.08)          # mid-slide (into chapter 2), inside the 400ms debounce
+    page.evaluate("() => window.dispatchEvent(new Event('pagehide'))")
+    page.wait_for_timeout(250)  # the async IDB write settles (debounce hasn't)
     flushed_state = page.evaluate("""async () => {
         const rec = await new Promise(res => {
             const req = indexedDB.open('everyread')
@@ -1193,6 +1196,7 @@ def language(p):
 
     # a Hebrew phone: right language from the first launch, nothing overflows
     ctx = browser.new_context(**p.devices['iPhone 13'], locale='he-IL')
+    ctx.add_init_script("localStorage.setItem('everyread-guide-seen', '1')")
     page = ctx.new_page()
     page.goto(BASE, wait_until='networkidle')
     ok('Hebrew browser starts in Hebrew', page.evaluate(ROOT) == ['he', 'rtl'])
@@ -1345,10 +1349,180 @@ def storage(p):
     print(f'STORAGE: {len(PASS) - pass_before} checks passed')
 
 pass_before = None
+# ---------------------------------------------------------------- run 10: page turning
+def turning(p):
+    """Page turns with realistic fingers on an Android phone: long presses,
+    wobbles, quick taps, flicks — each gesture turns exactly one page. Plus the
+    first-time guide and right-to-left books."""
+    print('\n[turning] Pixel 7 emulation: guide + page-turn gestures')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    # absolute page index; stays comparable inside one chapter
+    POS = """() => { const r = document.querySelector('foliate-view').renderer
+        return r.getContents()[0].index * 1000 + Math.round(r.start / r.size * 100) / 100 }"""
+    IDLE = "() => !document.querySelector('foliate-view').renderer.locked"
+
+    def open_book(file, seen=True, **opts):
+        ctx = browser.new_context(**{**p.devices['Pixel 7'], 'locale': 'en-US', **opts})
+        if seen:
+            ctx.add_init_script("localStorage.setItem('everyread-guide-seen', '1')")
+        page = ctx.new_page()
+        page.set_default_timeout(15000)
+        page.goto(BASE, wait_until='networkidle')
+        page.set_input_files('#file-input', file)
+        page.locator('.book-card').first.tap()
+        page.wait_for_selector('#reader-view[data-ready]')
+        page.wait_for_timeout(500)
+        cdp = ctx.new_cdp_session(page)
+        W = page.viewport_size['width']
+
+        def touch(at, hold=50, path=(), settle=450):
+            """Finger down at `at` (fraction of width), move by dx steps, lift."""
+            x, y = W * at, 400
+            send = lambda kind, pts: cdp.send('Input.dispatchTouchEvent',
+                                              {'type': kind, 'touchPoints': pts})
+            send('touchStart', [{'x': x, 'y': y}])
+            for dx in path:
+                page.wait_for_timeout(12)
+                x += dx
+                send('touchMove', [{'x': x, 'y': y}])
+            page.wait_for_timeout(hold)
+            send('touchEnd', [])
+            page.wait_for_timeout(settle)
+            page.wait_for_function(IDLE)
+        return ctx, page, touch
+
+    # ---- first-time guide ----
+    ctx, page, touch = open_book(EPUB, seen=False)
+    ok('guide appears on the first book', visible(page, '#page-guide'))
+    zones = """() => ['prev', 'next'].map(z =>
+        document.querySelector('.guide-' + z).getBoundingClientRect().left)"""
+    prev_x, next_x = page.evaluate(zones)
+    ok('guide: next page is on the right', next_x > prev_x)
+    ok('guide mentions swiping for EPUB', visible(page, '#guide-swipe'))
+    page.screenshot(path=f'{SHOTS}/11-guide.png')
+    p0 = page.evaluate(POS)
+    page.locator('#guide-close').tap()
+    page.wait_for_timeout(400)
+    ok('"Got it" closes the guide without turning the page',
+       not visible(page, '#page-guide') and page.evaluate(POS) == p0)
+    page.locator('#menu-btn').tap()
+    page.locator('#sheet-tabs button[data-tab="settings"]').tap()
+    page.locator('#guide-open').tap()
+    ok('guide reopens from the Aa tab', visible(page, '#page-guide')
+       and not visible(page, '#reader-sheet'))
+    page.go_back()
+    page.wait_for_timeout(300)
+    ok('Android back closes the guide, not the book',
+       not visible(page, '#page-guide') and visible(page, '#reader-view'))
+    page.locator('#back-btn').tap()
+    page.wait_for_selector('#library-view:not([hidden])')
+    page.locator('.book-card').first.tap()
+    page.wait_for_selector('#reader-view[data-ready]')
+    ok('guide is shown only once', not visible(page, '#page-guide'))
+    ctx.close()
+
+    # ---- gestures ----
+    ctx, page, touch = open_book(EPUB)
+    ok('pages slide', page.evaluate(
+        "() => document.querySelector('foliate-view').renderer.hasAttribute('animated')"))
+
+    def turns(name, by, **kw):
+        a = page.evaluate(POS)
+        touch(**kw)
+        b = page.evaluate(POS)
+        ok(name, round(b - a, 2) == by, f'{a} -> {b}')
+        if by:  # return to the starting page, clear of chapter edges
+            page.evaluate("d => document.querySelector('foliate-view')[d]()",
+                          'prev' if by > 0 else 'next')
+            page.wait_for_function(IDLE)
+
+    touch(at=.9)  # start from the second page: room to go both ways
+    turns('tap right edge: next page', 1, at=.9)
+    turns('tap left edge: previous page', -1, at=.1)
+    turns('slow press (380ms) still turns', 1, at=.9, hold=380)
+    turns('long press (700ms) does not turn', 0, at=.9, hold=700)
+    turns('tap wobbling 10px left turns one page', 1, at=.9, path=[-5, -5])
+    turns('tap wobbling 10px right turns one page', 1, at=.9, path=[5, 5])
+    turns('18px slide never turns two pages', 0, at=.9, path=[-9, -9], hold=150)
+    turns('swipe left: next page', 1, at=.8, path=[-30] * 8, hold=0)
+    turns('swipe right: previous page', -1, at=.2, path=[30] * 8, hold=0)
+    turns('short flick (50px) turns', 1, at=.6, path=[-13] * 4, hold=0)
+    turns('swipe that pauses before lifting turns', 1, at=.8, path=[-15] * 8, hold=300)
+    turns('swipe taken back does not turn', 0, at=.7,
+          path=[-20] * 5 + [15] * 4, hold=0)
+
+    # hidden mid-slide: the page being turned to is the one saved
+    SAVED = """() => new Promise(res => {
+        const req = indexedDB.open('everyread')
+        req.onsuccess = () => {
+            const r = req.result.transaction('state').objectStore('state').getAll()
+            r.onsuccess = () => { req.result.close(); res(r.result[0].locator.cfi) }
+        }
+    })"""
+    touch(at=.9, settle=60)
+    page.evaluate("() => window.dispatchEvent(new Event('pagehide'))")
+    page.wait_for_timeout(100)
+    saved, shown = page.evaluate(SAVED), page.evaluate(
+        "() => document.querySelector('foliate-view').lastLocation.cfi")
+    ok('app hidden mid-slide: the new page is saved', saved == shown, saved)
+
+    page.evaluate("() => document.querySelector('foliate-view').goTo(0)")
+    page.wait_for_timeout(400)
+    a = page.evaluate(POS)
+    # real pages of this chapter (the paginator pads one blank on each side)
+    last = page.evaluate("() => document.querySelector('foliate-view').renderer.pages") - 2
+    want = a + 4 if a + 4 <= last else 1000 + (a + 4 - last)
+    for _ in range(4):
+        touch(at=.9, hold=20, settle=70)
+    page.wait_for_timeout(1500)
+    b = page.evaluate(POS)
+    ok('4 quick taps turn 4 pages', b == want, f'{a} -> {b}, expected {want}')
+    touch(at=.5)
+    ok('center tap still toggles the bars', page.locator('#reader-view.immersive').count() == 1)
+    ctx.close()
+
+    # ---- reduced motion ----
+    ctx, page, touch = open_book(EPUB, reduced_motion='reduce')
+    a = page.evaluate(POS)
+    touch(at=.9)
+    ok('reduced motion: no slide, taps still turn', not page.evaluate(
+        "() => document.querySelector('foliate-view').renderer.hasAttribute('animated')")
+       and page.evaluate(POS) == a + 1)
+    ctx.close()
+
+    # ---- right-to-left book ----
+    ctx, page, touch = open_book(HEBREW, seen=False)
+    prev_x, next_x = page.evaluate(zones)
+    ok('Hebrew book: guide puts next page on the left', next_x < prev_x)
+    page.screenshot(path=f'{SHOTS}/12-guide-hebrew-book.png')
+    page.keyboard.press('Escape')
+    ok('Esc closes the guide, not the book',
+       not visible(page, '#page-guide') and visible(page, '#reader-view'))
+    turns('Hebrew book: tap left edge goes forward', 1, at=.1)
+    touch(at=.1)
+    turns('Hebrew book: tap right edge goes back', -1, at=.9)
+    turns('Hebrew book: swipe right goes forward', 1, at=.2, path=[30] * 8, hold=0)
+    for key, by in (('ArrowLeft', 1), ('ArrowRight', -1), ('PageDown', 1), ('PageUp', -1)):
+        a = page.evaluate(POS)
+        page.keyboard.press(key)
+        page.wait_for_timeout(500)
+        b = page.evaluate(POS)
+        ok(f'Hebrew book: {key} moves {by:+d}', round(b - a, 2) == by, f'{a} -> {b}')
+    ctx.close()
+
+    # ---- PDF: edge taps only, so the guide must not promise swiping ----
+    ctx, page, touch = open_book(PDF, seen=False)
+    ok('PDF guide does not mention swiping', visible(page, '#page-guide')
+       and not visible(page, '#guide-swipe'))
+    ctx.close()
+    browser.close()
+    print(f'TURNING: {len(PASS) - pass_before} checks passed')
+
+
 def main():
     global pass_before
     journeys = [desktop, mobile, upgrade, duplicates, sync, intake, resume,
-                language, storage]
+                language, storage, turning]
     wanted = sys.argv[2:]
     unknown = set(wanted) - {j.__name__ for j in journeys}
     if unknown:
