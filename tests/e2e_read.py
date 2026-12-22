@@ -634,7 +634,9 @@ def upgrade(p):
         })
     }""")
 
-    # boot the app: it must upgrade the DB to v2 on the fly
+    # boot the app: it must upgrade the DB on the fly.
+    # (auto-resume stays off for this journey — it's about the migration)
+    page.evaluate("() => localStorage.setItem('everyread-auto-resume', '0')")
     page.goto(BASE, wait_until='networkidle')
     page.wait_for_selector('.book-card', timeout=15000)
     ok('v1 database upgraded, legacy book listed',
@@ -1026,13 +1028,13 @@ def resume(p):
        f"saved f={before['fraction']:.3f}, "
        f"flushed f={(flushed_state or {}).get('fraction', 0):.3f}")
 
-    # close the app completely and relaunch — the same page must return
+    # close the app completely and relaunch — auto-resume reopens the book
     final_page = page.evaluate(PAGE_OF)
     page.close()
     page = ctx.new_page()
     page.goto(BASE, wait_until='networkidle')
-    page.locator('.book-card').first.tap()
     page.wait_for_selector('#reader-view[data-ready]', timeout=10000)
+    ok('relaunch auto-opens the last book', True)
     page.wait_for_function(PAGE_OF + " > 0", timeout=10000)
     # the book-wide page number is an estimate until the background section
     # measuring completes, which re-emits the position — wait for it to settle
@@ -1076,6 +1078,24 @@ def resume(p):
     ok('viewport changes keep the reading position',
        same_para_round_trip,
        f"{saved_cfi!r} -> {shrunk_cfi!r} -> {grown_cfi!r}")
+
+    # turning the setting off returns to the library on launch
+    page.click('#menu-btn')
+    page.wait_for_selector('#reader-sheet:not([hidden])')
+    page.wait_for_timeout(300)  # sheet drop animation
+    page.click('button[data-tab="settings"]')
+    page.click('#auto-resume-toggle')
+    ok('auto-resume toggle turns off',
+       page.locator('#auto-resume-toggle').inner_text() == 'Off')
+    page.keyboard.press('Escape')   # close sheet
+    page.keyboard.press('Escape')   # close book (via history.back)
+    page.wait_for_selector('#library-view:not([hidden])', timeout=10000)
+    page.close()
+    page = ctx.new_page()
+    page.goto(BASE, wait_until='networkidle')
+    page.wait_for_selector('#library-view:not([hidden])', timeout=10000)
+    ok('auto-resume off boots to the library',
+       page.evaluate("() => document.getElementById('reader-view').hidden"))
     ok('no page errors during resume flow', errors == [], str(errors[:1]))
 
     browser.close()
