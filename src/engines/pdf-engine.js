@@ -4,6 +4,7 @@
 import * as pdfjs from 'pdfjs-dist'
 // Vite: give the pdf.js worker a stable asset URL (also precached by the PWA build).
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { tf } from '../i18n.js'
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
 const clampPage = (n, total) => Math.min(Math.max(1, n | 0), total)
@@ -103,7 +104,7 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
         })
         i = hay.indexOf(needle, i + needle.length)
       }
-      if (subitems.length) yield { label: `Page ${pn}`, subitems }
+      if (subitems.length) yield { label: tf('page_n', pn), subitems }
     }
   }
 

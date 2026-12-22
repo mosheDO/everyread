@@ -2,6 +2,7 @@
 // search/sort toolbar and a "continue reading" banner.
 
 import * as db from './db.js'
+import { t, tf } from './i18n.js'
 
 const grid = document.getElementById('library-grid')
 const emptyMsg = document.getElementById('empty-msg')
@@ -50,7 +51,7 @@ export function initLibrary({ onOpen }) {
     const card = e.target.closest('.book-card')
     if (!card) return
     if (del) {
-      if (confirm('Remove this book from your library?')) {
+      if (confirm(t('confirm_remove_book'))) {
         db.deleteBook(card.dataset.id).then(render)
       }
       return
@@ -113,8 +114,7 @@ export function showAppToast(msg) {
 // transient notice: duplicates were skipped during import
 function showDupToast(skipped) {
   showAppToast(skipped.length === 1
-    ? `Skipped duplicate — already in your library: ${skipped[0]}`
-    : `Skipped ${skipped.length} duplicates — already in your library`)
+    ? tf('skipped_dup', skipped[0]) : tf('skipped_dups', skipped.length))
 }
 
 // ---------- toolbar: search + sort ----------
@@ -173,11 +173,12 @@ export async function render() {
     }
     const info = document.createElement('span')
     info.className = 'continue-info'
-    const t = document.createElement('strong')
-    t.textContent = b.title
+    const name = document.createElement('strong')
+    name.dir = 'auto'
+    name.textContent = b.title
     const sub = document.createElement('span')
-    sub.textContent = `${b.author ? b.author + ' — ' : ''}${Math.round(f * 100)}% · continue`
-    info.append(t, sub)
+    sub.textContent = `${b.author ? b.author + ' — ' : ''}${Math.round(f * 100)}% · ${t('continue_label')}`
+    info.append(name, sub)
     const arrow = document.createElement('span')
     arrow.className = 'continue-arrow'
     arrow.textContent = '→'
@@ -195,9 +196,8 @@ export async function render() {
   grid.innerHTML = ''
   grid.classList.toggle('empty', sorted.length === 0)
   if (!sorted.length) {
-    emptyMsg.innerHTML = query
-      ? 'No books match your search.'
-      : 'Your library is empty.<br />Add EPUB, MOBI, PDF, FB2, CBZ or TXT files — they stay <b>on this device</b>, work offline, and are never uploaded anywhere.'
+    if (query) emptyMsg.textContent = t('no_match')
+    else emptyMsg.innerHTML = t('empty_library_html')
     grid.append(emptyMsg)
   }
 
@@ -223,9 +223,11 @@ export async function render() {
 
     const title = document.createElement('div')
     title.className = 'book-title'
+    title.dir = 'auto'
     title.textContent = b.title
     const author = document.createElement('div')
     author.className = 'book-author'
+    author.dir = 'auto'
     author.textContent = b.author || ''
 
     const track = document.createElement('div')
@@ -238,7 +240,7 @@ export async function render() {
     const del = document.createElement('button')
     del.className = 'card-delete'
     del.textContent = '×'
-    del.title = 'Remove'
+    del.title = t('remove')
 
     card.append(coverWrap, title, author, track, del)
     grid.append(card)

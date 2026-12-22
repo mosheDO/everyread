@@ -10,6 +10,7 @@
 import * as db from './db.js'
 import { ensureFolder, findFile, listChildren, uploadFile, downloadFile } from './drive.js'
 import { importFiles } from './library.js'
+import { t } from './i18n.js'
 
 const FOLDER = 'Everyread'
 const BOOKS_DIR = 'books'
@@ -40,7 +41,7 @@ async function snapshotLocal() {
 /** Back the library up to Drive. Returns the number of books included. */
 export async function backupToDrive(token, { onProgress } = {}) {
   const snap = await snapshotLocal()
-  if (!snap.books.length) throw new Error('Nothing to back up — your library is empty')
+  if (!snap.books.length) throw new Error(t('err_nothing_to_back_up'))
   const root = await ensureFolder(token, FOLDER)
   const booksDir = await ensureFolder(token, BOOKS_DIR, root)
   const rootFiles = await listChildren(token, root)
@@ -71,13 +72,13 @@ export async function backupToDrive(token, { onProgress } = {}) {
  *  highlights + bookmarks). Returns the number of books imported. */
 export async function restoreFromDrive(token, { onProgress } = {}) {
   const root = await findFile(token, FOLDER)
-  if (!root) throw new Error('No Everyread backup found in your Drive')
+  if (!root) throw new Error(t('err_no_backup'))
   const rootFiles = await listChildren(token, root.id)
   const libFile = rootFiles.find(f => f.name === LIBRARY_FILE)
   const booksDir = rootFiles.find(f => f.name === BOOKS_DIR)
-  if (!libFile) throw new Error('No Everyread backup found in your Drive')
+  if (!libFile) throw new Error(t('err_no_backup'))
   const snap = JSON.parse(await (await downloadFile(token, libFile.id)).text())
-  if (snap?.version !== 1) throw new Error('Unsupported backup format')
+  if (snap?.version !== 1) throw new Error(t('err_backup_format'))
 
   const remoteBooks = new Map(
     booksDir ? (await listChildren(token, booksDir.id)).map(f => [f.name, f]) : [])

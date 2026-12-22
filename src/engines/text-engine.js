@@ -5,6 +5,7 @@ export async function createTextReader({ container, file, fraction = 0, theme, o
 
   const scroll = document.createElement('div')
   scroll.className = 'text-scroll'
+  scroll.dir = 'auto' // Hebrew/Arabic files read right to left
   scroll.textContent = text
   container.append(scroll)
   scroll.style.background = theme.bg

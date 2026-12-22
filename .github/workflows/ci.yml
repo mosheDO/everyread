@@ -40,10 +40,13 @@ jobs:
       - name: Install Chromium
         run: python -m playwright install chromium --with-deps
 
+      - name: Check translations
+        run: node tests/check_i18n.mjs
+
       - name: Build
         run: npm run build
 
-      - name: Run e2e suite (72 checks, 4 journeys)
+      - name: Run e2e suite
         run: |
           npm run preview -- --port 4173 &
           sleep 3

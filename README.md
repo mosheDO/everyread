@@ -72,6 +72,10 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   and restored to the same spot on any device. On Android, the **back button**
   behaves like a native app: closes the menu sheet, then returns to the
   library — only back *at* the library exits.
+- **Hebrew & English interface**: follows the browser language, with a manual
+  switch in the library bar and the Aa tab (remembered). Hebrew flips the whole
+  shell to right-to-left; each book keeps its own direction. To add a language,
+  copy `src/i18n/en.js`, translate it, and register it in `src/i18n.js`.
 - **Library**: sort (recent/title/author/progress), live search box, and a
   "continue reading" banner for the most recent unfinished book.
 - **Receiving books from the OS**: on Android, share a book file to Everyread
@@ -131,7 +135,7 @@ users (the e2e suite stubs Google, so CI works without this):
 
 ## Testing
 
-End-to-end browser suite — **113 checks, seven journeys**:
+End-to-end browser suite — **134 checks, eight journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -143,7 +147,7 @@ End-to-end browser suite — **113 checks, seven journeys**:
 - *mobile* (iPhone 13 emulation, 390×844 touch): no horizontal overflow,
   tap-edge page turns, reader menu sheet, TOC navigation, font-size setting,
   seek slider, immersive toggle
-- *upgrade*: a pre-v0.3 (schema v1) database upgrades to v3 on load, legacy
+- *upgrade*: a pre-v0.3 (schema v1) database upgrades to v4 on load, legacy
   books are hash-backfilled, add-books works immediately after, and books
   persist across a reload — pins the stale-service-worker regression class
 - *duplicates*: re-importing the same file (and identical bytes under a
@@ -159,6 +163,12 @@ End-to-end browser suite — **113 checks, seven journeys**:
   fixed), pagehide flushes a just-turned page instantly, viewport
   (URL-bar) changes keep the reading position; hardware back closes the
   sheet, then the book, then exits at the library
+- *language*: switch to Hebrew and back (library and reader), RTL shell with
+  unchanged page turns, persistence across reload, browser-language default,
+  and a phone-width layout check in both languages
+
+`node tests/check_i18n.mjs` (also run in CI) verifies that every language has
+the same keys and that every key used in the app exists.
 
 **Update resilience:** the service worker uses `skipWaiting` + `clientsClaim`
 (new builds take over after one reload) and the app shows an update toast when
@@ -181,6 +191,7 @@ index.html
     ├── main.js                  app shell: routing, theming, sheet/TOC, slider,
     │                            immersive mode, progress, keyboard nav
     ├── db.js                    IndexedDB (books/files/state) — on-device only
+    ├── i18n.js, i18n/           UI strings per language + shell direction
     ├── library.js               library grid, import (click + drag&drop), delete
     ├── entitlement.js           license JWT verification (Web Crypto)  [Phase 3]
     ├── engines/

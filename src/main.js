@@ -9,6 +9,7 @@ import { requestToken, getUserEmail } from './drive.js'
 import { backupToDrive, restoreFromDrive } from './sync.js'
 import * as googleConfig from './config.js'
 import { isPremium } from './premium.js'
+import { t, tf, LANGUAGES, uiLang, setUiLang, applyUiLang, fmtDate, fmtDateTime } from './i18n.js'
 
 const libraryView = document.getElementById('library-view')
 const readerView = document.getElementById('reader-view')
@@ -72,7 +73,7 @@ autoResumeToggle.addEventListener('click', () => {
   updateAutoResumeToggle()
 })
 function updateAutoResumeToggle() {
-  autoResumeToggle.textContent = autoResume() ? 'On' : 'Off'
+  autoResumeToggle.textContent = autoResume() ? t('on') : t('off')
   autoResumeToggle.classList.toggle('active', autoResume())
 }
 
@@ -184,6 +185,7 @@ let bookmarkRows = [] // this book's stored bookmarks
 let searchActive = false
 let readingTickFn = null // per-book reading-time ticker (set by openBook)
 let readingInterval = null
+let refreshReadingTime = null // redraws the reading-time row (set by openBook)
 
 // ---------- library <-> reader ----------
 
@@ -268,14 +270,12 @@ async function openBook(id) {
   // ---- reading-time stats: ticks on a timer and on every position change ----
   let readSeconds = state?.readSeconds ?? 0
   let lastTick = Date.now()
-  const fmtReadingTime = s => s < 60 ? `${Math.round(s)}s`
-    : s < 3600 ? `${Math.round(s / 60)}m`
-    : `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m`
   const updateReadingTimeRow = () => {
     const el = document.getElementById('reading-time')
     if (!el) return
     el.dataset.seconds = String(Math.round(readSeconds))
-    el.textContent = fmtReadingTime(readSeconds)
+    el.textContent = readSeconds < 60
+      ? tf('dur_s', Math.round(readSeconds)) : fmtMinutes(readSeconds)
   }
   const tickReading = () => {
     const now = Date.now()
@@ -294,6 +294,7 @@ async function openBook(id) {
   // tick + report current accumulated seconds (used by closeBook's final flush)
   readingTickFn = () => { tickReading(); return Math.round(readSeconds) }
   readingInterval = setInterval(tickReading, 15000)
+  refreshReadingTime = updateReadingTimeRow
   updateReadingTimeRow()
 
   const onPosition = d => {
@@ -390,6 +391,7 @@ async function doCloseBook() {
   clearInterval(readingInterval)
   readingTickFn = null
   readingInterval = null
+  refreshReadingTime = null
   closeSheet()
   stopTTS()
   try { engine?.clearSearch?.() } catch { /* pdf/text engines don't have it */ }
@@ -491,13 +493,13 @@ async function runSearch(query) {
   searchActive = true
   searchResults.replaceChildren()
   searchStatus.hidden = false
-  searchStatus.textContent = 'Searching…'
+  searchStatus.textContent = t('searching')
   let total = 0
   try {
     for await (const result of engine.search(query)) {
       if (result === 'done') break
       if (result.progress != null) {
-        searchStatus.textContent = `Searching… ${Math.round(result.progress * 100)}%`
+        searchStatus.textContent = `${t('searching')} ${Math.round(result.progress * 100)}%`
         continue
       }
       if (result.subitems?.length) {
@@ -506,11 +508,11 @@ async function runSearch(query) {
       }
     }
     searchStatus.textContent = total
-      ? `${total} result${total === 1 ? '' : 's'} for “${query}”`
-      : `No results for “${query}”`
+      ? tf('results_for', total, query)
+      : tf('no_results', query)
   } catch (e) {
     console.error('everyread: search failed', e)
-    searchStatus.textContent = 'Search failed in this book.'
+    searchStatus.textContent = t('search_failed')
   } finally {
     searchActive = false
   }
@@ -520,12 +522,14 @@ function makeSearchSection(label, subitems) {
   const wrap = document.createElement('div')
   wrap.className = 'search-section'
   const h = document.createElement('h4')
+  h.dir = 'auto'
   h.textContent = label || '§'
   wrap.append(h)
   for (const item of subitems) {
     const { cfi, excerpt } = item
     const row = document.createElement('button')
     row.className = 'search-result'
+    row.dir = 'auto'
     const pre = document.createElement('span')
     pre.textContent = excerpt.pre
     const match = document.createElement('mark')
@@ -555,7 +559,7 @@ async function saveSelection(kind) {
   if (!currentSelection) return
   const { text, cfi } = currentSelection
   const note = kind === 'quote'
-    ? (prompt('Note for this quote (optional):') ?? '')
+    ? (prompt(t('quote_note_prompt')) ?? '')
     : ''
   const color = kind === 'quote' ? QUOTE_COLOR : HIGHLIGHT_COLOR
   const rec = await db.addAnnotation({
@@ -584,7 +588,7 @@ selLookupBtn.addEventListener('click', async () => {
   // keep the selection + bar alive: the popup overlays them, and the user
   // may still want to highlight the word after reading the definition
   dictBody.replaceChildren()
-  dictBody.append(el('p', { class: 'dict-status' }, 'Looking up “' + word + '”…'))
+  dictBody.append(el('p', { class: 'dict-status' }, tf('looking_up', word)))
   dictPop.hidden = false
   try {
     const res = await fetch(DICT_API + encodeURIComponent(word))
@@ -592,7 +596,7 @@ selLookupBtn.addEventListener('click', async () => {
       // the free dictionary is English-only — 404 means "not an English word",
       // not a connectivity problem
       dictBody.replaceChildren(el('p', { class: 'dict-error' },
-        `No English definition found for “${word}” — the dictionary covers English words.`))
+        tf('not_english', word)))
       return
     }
     if (!res.ok) throw new Error(String(res.status))
@@ -600,53 +604,50 @@ selLookupBtn.addEventListener('click', async () => {
     renderDictEntry(word, entries?.[0])
   } catch {
     dictBody.replaceChildren(el('p', { class: 'dict-error' },
-      'Couldn’t reach the dictionary — check your connection.'))
+      t('dict_offline')))
   }
 })
 
 function renderDictEntry(word, entry) {
-  dictBody.replaceChildren()
   if (!entry) {
-    dictBody.append(el('p', { class: 'dict-error' }, `No definition found for “${word}”.`))
+    dictBody.replaceChildren(el('p', { class: 'dict-error' }, tf('no_definition', word)))
     return
   }
+  // English content, whatever the UI direction
+  const out = el('div', { dir: 'ltr', lang: 'en' })
+  dictBody.replaceChildren(out)
   const head = el('div', { class: 'dict-head' })
   const h = el('h3', {}, entry.word ?? word)
   head.append(h)
   if (entry.phonetic) head.append(el('span', { class: 'dict-phonetic' }, entry.phonetic))
-  dictBody.append(head)
+  out.append(head)
   for (const m of (entry.meanings ?? []).slice(0, 4)) {
-    dictBody.append(el('h4', { class: 'dict-pos' }, m.partOfSpeech ?? ''))
+    out.append(el('h4', { class: 'dict-pos' }, m.partOfSpeech ?? ''))
     const ol = el('ol', { class: 'dict-defs' })
     for (const d of (m.definitions ?? []).slice(0, 3)) {
       const li = el('li', {}, d.definition ?? '')
       if (d.example) li.append(el('p', { class: 'dict-example' }, '“' + d.example + '”'))
       ol.append(li)
     }
-    dictBody.append(ol)
+    out.append(ol)
   }
 }
 
 // ---------- translation (free MyMemory API; online-only, client-side) ----------
 const TRANSLATE_LANGS = [
-  ['he', 'Hebrew'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'],
-  ['de', 'German'], ['ru', 'Russian'], ['ar', 'Arabic'], ['pt', 'Portuguese'],
-  ['it', 'Italian'], ['nl', 'Dutch'], ['pl', 'Polish'], ['tr', 'Turkish'],
+  'he', 'en', 'es', 'fr', 'de', 'ru', 'ar', 'pt', 'it', 'nl', 'pl', 'tr',
 ]
-const langName = code => TRANSLATE_LANGS.find(l => l[0] === code)?.[1] ?? code
+const langName = code => TRANSLATE_LANGS.includes(code) ? t('lang_' + code) : code
 const translateTarget = () => {
   const saved = localStorage.getItem('everyread-translate-target')
-  if (saved && TRANSLATE_LANGS.some(l => l[0] === saved)) return saved
+  if (TRANSLATE_LANGS.includes(saved)) return saved
   const nav = (navigator.language || 'en').split('-')[0].toLowerCase()
-  return TRANSLATE_LANGS.some(l => l[0] === nav) ? nav : 'en'
+  return TRANSLATE_LANGS.includes(nav) ? nav : 'en'
 }
-for (const [code, name] of TRANSLATE_LANGS) {
-  const o = document.createElement('option')
-  o.value = code
-  o.textContent = name
-  translateTargetSel.append(o)
+function fillTranslateTargets() {
+  translateTargetSel.replaceChildren(...TRANSLATE_LANGS.map(c => new Option(langName(c), c)))
+  translateTargetSel.value = translateTarget()
 }
-translateTargetSel.value = translateTarget()
 translateTargetSel.addEventListener('change', () =>
   localStorage.setItem('everyread-translate-target', translateTargetSel.value))
 
@@ -659,7 +660,7 @@ selTranslateBtn.addEventListener('click', async () => {
   const tgt = translateTarget()
   // keep the selection alive, like Look up — the popup overlays the bar
   dictBody.replaceChildren()
-  dictBody.append(el('p', { class: 'dict-status' }, 'Translating…'))
+  dictBody.append(el('p', { class: 'dict-status' }, t('translating')))
   dictPop.hidden = false
   try {
     const url = `${TRANSLATE_API}?q=${encodeURIComponent(text)}`
@@ -672,17 +673,20 @@ selTranslateBtn.addEventListener('click', async () => {
     renderTranslation(text, out, src, tgt)
   } catch {
     dictBody.replaceChildren(el('p', { class: 'dict-error' },
-      'Couldn’t translate — the translation service is online-only; check your connection.'))
+      t('translate_failed')))
   }
 })
 
+// points in the reading direction of the UI
+const uiArrow = () => LANGUAGES[uiLang()].dir === 'rtl' ? '←' : '→'
+
 function renderTranslation(source, out, src, tgt) {
   dictBody.replaceChildren()
-  dictBody.append(el('div', { class: 'dict-pos' }, `${langName(src)} → ${langName(tgt)}`))
-  dictBody.append(el('p', { class: 'translate-source' }, source))
-  dictBody.append(el('p', { class: 'translate-result' }, out))
+  dictBody.append(el('div', { class: 'dict-pos' }, `${langName(src)} ${uiArrow()} ${langName(tgt)}`))
+  dictBody.append(el('p', { class: 'translate-source', dir: 'auto' }, source))
+  dictBody.append(el('p', { class: 'translate-result', dir: 'auto' }, out))
   dictBody.append(el('p', { class: 'dict-note' },
-    'Processed by an online translation service — only the selected text is sent.'))
+    t('translate_note')))
 }
 
 // ---------- footnotes (reflowable): inline popup near the reference ----------
@@ -733,7 +737,7 @@ async function renderQuotes() {
   if (!savedAnnotations.length) {
     const p = document.createElement('p')
     p.className = 'hint'
-    p.textContent = 'Select text while reading, then tap Highlight or Quote.'
+    p.textContent = t('no_quotes_hint')
     quotesList.append(p)
     return
   }
@@ -741,10 +745,10 @@ async function renderQuotes() {
   const exportBar = document.createElement('div')
   exportBar.className = 'quote-export'
   const count = document.createElement('span')
-  count.textContent = `${savedAnnotations.length} saved`
+  count.textContent = tf('n_saved', savedAnnotations.length)
   const btn = document.createElement('button')
   btn.className = 'btn small primary'
-  btn.textContent = 'Export Markdown'
+  btn.textContent = t('export_md')
   btn.addEventListener('click', exportQuotes)
   exportBar.append(count, btn)
   quotesList.append(exportBar)
@@ -754,21 +758,23 @@ async function renderQuotes() {
     row.dataset.cfi = a.cfi
     const text = document.createElement('p')
     text.className = 'quote-text'
+    text.dir = 'auto'
     text.textContent = a.text.length > 140 ? a.text.slice(0, 140) + '…' : a.text
     row.append(text)
     if (a.note) {
       const note = document.createElement('p')
       note.className = 'quote-note'
+      note.dir = 'auto'
       note.textContent = a.note
       row.append(note)
     }
     const meta = document.createElement('div')
     meta.className = 'quote-meta'
     const when = document.createElement('span')
-    when.textContent = new Date(a.createdAt).toLocaleDateString()
+    when.textContent = fmtDate(a.createdAt)
     const del = document.createElement('button')
     del.className = 'btn small'
-    del.textContent = 'Remove'
+    del.textContent = t('remove')
     del.addEventListener('click', async e => {
       e.stopPropagation()
       engine.deleteAnnotation(a.cfi)
@@ -822,7 +828,7 @@ function refreshBookmarkIcon() {
   const marked = bookmarkAtCurrentPosition()
   bookmarkBtn.textContent = marked ? '★' : '☆'
   bookmarkBtn.classList.toggle('marked', !!marked)
-  bookmarkBtn.title = marked ? 'Remove bookmark' : 'Bookmark this page'
+  bookmarkBtn.title = marked ? t('remove_bookmark') : t('bookmark_page')
 }
 
 // quotes/highlights of the current book as a Markdown file
@@ -855,7 +861,7 @@ async function renderBookmarks() {
   if (!bookmarkRows.length) {
     const p = document.createElement('p')
     p.className = 'hint'
-    p.textContent = 'Tap ☆ in the toolbar to bookmark the current page.'
+    p.textContent = t('no_marks_hint')
     bookmarksList.append(p)
     return
   }
@@ -864,10 +870,11 @@ async function renderBookmarks() {
     row.className = 'bookmark-row'
     row.dataset.id = b.id
     const label = document.createElement('span')
-    label.textContent = b.label || 'Bookmark'
+    label.dir = 'auto'
+    label.textContent = b.label || t('bookmark')
     const del = document.createElement('button')
     del.className = 'btn small'
-    del.textContent = 'Remove'
+    del.textContent = t('remove')
     del.addEventListener('click', async e => {
       e.stopPropagation()
       await db.deleteBookmark(b.id)
@@ -893,7 +900,7 @@ let ttsPlaying = false
 function updateListenBtn() {
   listenBtn.textContent = ttsPlaying ? '⏸' : '▶︎'
   listenBtn.classList.toggle('playing', ttsPlaying)
-  listenBtn.title = ttsPlaying ? 'Stop reading aloud' : 'Read aloud'
+  listenBtn.title = ttsPlaying ? t('stop_reading') : t('read_aloud')
 }
 
 listenBtn.addEventListener('click', () => (ttsPlaying ? stopTTS() : startTTS()))
@@ -907,7 +914,7 @@ function stopTTS() {
 async function startTTS() {
   if (!engine?.initTTS) return
   if (!('speechSynthesis' in window)) {
-    alert('This browser cannot read aloud (no speech synthesis).')
+    alert(t('no_tts'))
     return
   }
   try {
@@ -1022,6 +1029,7 @@ async function buildTOC() {
       for (const it of items) {
         const el = document.createElement('a')
         el.className = 'pdf-toc-item'
+        el.dir = 'auto'
         el.textContent = it.label
         el.style.paddingInlineStart = `${(it.depth + 1) * 14 + 10}px`
         if (it.page == null) { el.style.color = 'var(--fg-dim)'; el.style.pointerEvents = 'none' }
@@ -1039,7 +1047,7 @@ async function buildTOC() {
 function showTocEmpty() {
   const p = document.createElement('p')
   p.id = 'toc-empty'
-  p.textContent = 'No table of contents in this file.'
+  p.textContent = t('no_toc')
   tocWrap.append(p)
 }
 
@@ -1091,12 +1099,9 @@ function refreshSyncUI() {
   syncStatusEl.textContent = ''
   if (!isGoogleConfigured()) {
     syncStatusEl.textContent =
-      'Sync preview — add your Google OAuth client ID to enable sign-in (see README).'
+      t('sync_preview_note')
   }
-  const last = localStorage.getItem('everyread-last-sync')
-  syncLastEl.textContent = last
-    ? `Last sync: ${new Date(+last).toLocaleString()}`
-    : ''
+  refreshLastSync()
 }
 
 // silent refresh while the user has a live Google session; interactive otherwise
@@ -1106,14 +1111,14 @@ const ensureToken = async () => {
 }
 
 syncSigninBtn.addEventListener('click', async () => {
-  syncStatusEl.textContent = 'Signing in…'
+  syncStatusEl.textContent = t('signing_in')
   try {
     const token = await ensureToken()
     const email = await getUserEmail(token)
-    localStorage.setItem('everyread-drive-email', email ?? 'Signed in')
+    localStorage.setItem('everyread-drive-email', email ?? t('signed_in'))
     refreshSyncUI()
   } catch (e) {
-    syncStatusEl.textContent = `Sign-in failed: ${e?.message ?? e}`
+    syncStatusEl.textContent = tf('sign_in_failed', e?.message ?? e)
   }
 })
 
@@ -1124,42 +1129,44 @@ syncSignoutBtn.addEventListener('click', () => {
 
 syncBackupBtn.addEventListener('click', async () => {
   try {
-    syncStatusEl.textContent = 'Backing up…'
+    syncStatusEl.textContent = t('backing_up')
     const n = await backupToDrive(await ensureToken(), {
       onProgress: p => { syncStatusEl.textContent =
-        `Backing up ${p.done}/${p.total} — ${p.label}` },
+        tf('backing_up_n', p.done, p.total, p.label) },
     })
-    syncStatusEl.textContent = `Backed up ${n} book${n === 1 ? '' : 's'} ✓`
+    syncStatusEl.textContent = tf('backed_up', n)
     refreshLastSync()
   } catch (e) {
-    syncStatusEl.textContent = `Backup failed: ${e?.message ?? e}`
+    syncStatusEl.textContent = tf('backup_failed', e?.message ?? e)
   }
 })
 
 syncRestoreBtn.addEventListener('click', async () => {
   try {
-    syncStatusEl.textContent = 'Reading backup…'
+    syncStatusEl.textContent = t('reading_backup')
     const n = await restoreFromDrive(await ensureToken(), {
       onProgress: p => { syncStatusEl.textContent =
-        `Downloading ${p.done}/${p.total} — ${p.label}` },
+        tf('downloading_n', p.done, p.total, p.label) },
     })
     await render()
-    syncStatusEl.textContent = `Restored ${n} book${n === 1 ? '' : 's'} ✓`
+    syncStatusEl.textContent = tf('restored', n)
     refreshLastSync()
   } catch (e) {
-    syncStatusEl.textContent = `Restore failed: ${e?.message ?? e}`
+    syncStatusEl.textContent = tf('restore_failed', e?.message ?? e)
   }
 })
 
 function refreshLastSync() {
   const last = localStorage.getItem('everyread-last-sync')
-  syncLastEl.textContent = last ? `Last sync: ${new Date(+last).toLocaleString()}` : ''
+  syncLastEl.textContent = last ? tf('last_sync', fmtDateTime(+last)) : ''
 }
 
 // ---------- reading streak display ----------
 const statsRow = document.getElementById('stats-streak')
-const fmtMinutes = s => s < 3600 ? `${Math.max(1, Math.round(s / 60))}m`
-  : `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m`
+const fmtMinutes = s => {
+  const mins = Math.max(1, Math.round(s / 60))
+  return mins < 60 ? tf('dur_m', mins) : tf('dur_hm', Math.floor(mins / 60), mins % 60)
+}
 
 async function updateStatsRow() {
   if (!statsRow) return
@@ -1169,8 +1176,37 @@ async function updateStatsRow() {
   const todaySecs = days.find(d => d.day === today)?.seconds ?? 0
   const streak = db.computeStreak(days)
   statsRow.textContent = todaySecs > 0
-    ? `${fmtMinutes(todaySecs)} today · ${streak}-day streak`
-    : streak > 0 ? `${streak}-day streak` : '—'
+    ? `${tf('read_today', fmtMinutes(todaySecs))} · ${tf('day_streak', streak)}`
+    : streak > 0 ? tf('day_streak', streak) : '—'
+}
+
+// ---------- UI language ----------
+const langSelects = [...document.querySelectorAll('select.ui-lang')]
+for (const sel of langSelects) {
+  sel.append(...Object.entries(LANGUAGES).map(([code, l]) => new Option(l.name, code)))
+  sel.addEventListener('change', () => {
+    setUiLang(sel.value)
+    refreshUiText()
+    render()
+  })
+}
+
+/** Re-apply every shell string: static markup first, then text set from JS. */
+function refreshUiText() {
+  applyUiLang()
+  for (const sel of langSelects) sel.value = uiLang()
+  fillTranslateTargets()
+  updateAutoResumeToggle()
+  updateListenBtn()
+  refreshReadingTime?.()
+  updateStatsRow().catch(() => {})
+  if (!syncModal.hidden) refreshSyncUI()
+  if (!engine) return
+  engine.refreshLabel?.()
+  refreshBookmarkIcon()
+  if (!searchActive) searchStatus.hidden = true // finished search: its summary is in the old language
+  document.getElementById('toc-empty')?.replaceChildren(t('no_toc'))
+  if (!readerSheet.hidden) selectSheetTab(lastTab)
 }
 
 // ---------- incoming books: share target + desktop file launches ----------
@@ -1199,7 +1235,7 @@ async function pickUpSharedFiles() {
     if (files.length) {
       await importFiles(files)
       await render()
-      showAppToast(`Received ${files.length} shared book${files.length === 1 ? '' : 's'}`)
+      showAppToast(tf('received_books', files.length))
     }
     // always clean up, even on partial failures
     for (let i = 0; i < count; i++) await cache.delete('shared-' + i)
@@ -1222,7 +1258,7 @@ if ('launchQueue' in window) {
     if (files.length) {
       await importFiles(files)
       await render()
-      showAppToast(`Imported ${files.length} opened book${files.length === 1 ? '' : 's'}`)
+      showAppToast(tf('imported_books', files.length))
     }
   })
 }
@@ -1270,11 +1306,11 @@ document.getElementById('update-reload').addEventListener('click', () => applyUp
 applyShellTheme()
 markActiveThemeButton()
 markActivePageMode()
+refreshUiText()
 db.requestPersistence()
 render()
 syncBtn.hidden = !isPremium() // premium preview: visible to all until licensing lands
 pickUpSharedFiles()
-updateAutoResumeToggle()
 maybeAutoResume().catch(e => console.error('everyread: auto-resume failed', e))
 // one-time: give pre-hash library records their content hashes so duplicate
 // detection covers books imported before this feature existed
