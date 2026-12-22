@@ -188,6 +188,26 @@ def desktop(p):
     stats_secs = page.evaluate(
         "() => +document.getElementById('reading-time').dataset.seconds")
     ok('reading time accumulates while reading', stats_secs >= 1, f'{stats_secs}s')
+    # daily stats bucket + streak display (the forced tick bucketed >= 1.3s)
+    stats_bucket = page.evaluate("""async () => {
+        const rec = await new Promise(res => {
+            const req = indexedDB.open('everyread')
+            req.onsuccess = () => {
+                const db = req.result
+                const r = db.transaction('stats', 'readonly')
+                    .objectStore('stats').getAll()
+                r.onsuccess = () => { db.close(); res(r.result) }
+            }
+        })
+        const today = new Date().toISOString().slice(0, 10)
+        return { today: (rec.find(x => x.day === today) || {}).seconds ?? 0,
+                 days: rec.length }
+    }""")
+    ok('daily reading bucket records today', stats_bucket['today'] >= 1,
+       f"{stats_bucket['today']:.0f}s today, {stats_bucket['days']} day(s)")
+    streak_txt = page.locator('#stats-streak').inner_text()
+    ok('streak row shows today + streak', 'today' in streak_txt and 'streak' in streak_txt,
+       streak_txt)
     page.click('button[data-page-mode="chapter"]')
     page.click('button[data-page-mode="chapter"]')
     page.wait_for_function(
@@ -664,7 +684,7 @@ def upgrade(p):
         db.close()
         return v
     }""")
-    ok('database now at current schema (v3)', version == 3, f'version {version}')
+    ok('database now at current schema (v4)', version == 4, f'version {version}')
 
     # add books must work immediately after the upgrade (real label + chooser)
     with page.expect_file_chooser() as fc_info:
