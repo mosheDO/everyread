@@ -10,6 +10,12 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource/atkinson-hyperlegible": "^5.3.1",
+    "@fontsource/david-libre": "^5.3.1",
+    "@fontsource/frank-ruhl-libre": "^5.3.1",
+    "@fontsource/heebo": "^5.3.1",
+    "@fontsource/literata": "^5.3.1",
+    "@fontsource/opendyslexic": "^5.3.1",
     "construct-style-sheets-polyfill": "^3.1.0",
     "pdfjs-dist": "^6.5.438"
   },

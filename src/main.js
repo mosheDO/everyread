@@ -8,6 +8,7 @@ import { initLibrary, render, importFiles, showAppToast } from './library.js'
 import { requestToken, getUserEmail } from './drive.js'
 import { backupToDrive, restoreFromDrive } from './sync.js'
 import * as googleConfig from './config.js'
+import { FONTS, loadFont } from './fonts.js'
 import { isPremium } from './premium.js'
 import { t, tf, LANGUAGES, uiLang, setUiLang, applyUiLang, fmtDate, fmtDateTime } from './i18n.js'
 
@@ -144,6 +145,7 @@ function applyShellTheme() {
   root.style.setProperty('--fg', s.fg)
   root.style.setProperty('--fg-dim', s.dim)
   root.style.setProperty('--accent', s.accent)
+  root.style.setProperty('--page', theme().content.bg)
   root.style.colorScheme = themeName() === 'light' ? 'light' : 'dark'
   themeMeta?.setAttribute('content', theme().meta)
 }
@@ -330,6 +332,9 @@ async function openBook(id) {
     page: state?.page ?? 1,
     fraction: state?.fraction ?? 0,
     pageNumberMode: pageNumberMode(),
+    fontScale: fontScale(),
+    font: await readingFont(),
+    lineHeight: lineHeight(),
     onRelocate: onPosition,
     onPage: d => {
       tickReading()
@@ -382,6 +387,7 @@ async function openBook(id) {
   activeBook = book
   activeBookId = id
   buildTOC()
+  showTypography()
   // load stored quotes/highlights + bookmarks for this book
   savedAnnotations = await db.listAnnotations(id).catch(() => [])
   for (const a of savedAnnotations) engine.addAnnotation(a)
@@ -445,7 +451,11 @@ async function doCloseBook() {
 
 // ---------- immersive mode ----------
 
-function toggleImmersive() { readerView.classList.toggle('immersive') }
+function toggleImmersive() {
+  // this resizes the page: complete a turn that is still sliding first
+  engine?.settle?.()
+  readerView.classList.toggle('immersive')
+}
 
 // ---------- page-turning guide ----------
 // Shown over the first book opened on a touch device; reopened from the Aa tab.
@@ -1097,8 +1107,72 @@ function showTocEmpty() {
 
 // ---------- settings ----------
 
-fontDec.addEventListener('click', () => engine?.adjustFont?.(-0.15))
-fontInc.addEventListener('click', () => engine?.adjustFont?.(0.15))
+// typography: one choice for all books, remembered
+const fontScale = () => {
+  const n = parseFloat(localStorage.getItem('everyread-font-scale'))
+  return n >= 0.6 && n <= 2.5 ? n : 1
+}
+function adjustFont(delta) {
+  // PDFs zoom instead (returns nothing) — that isn't a text size to remember
+  const scale = engine?.adjustFont?.(delta)
+  if (scale) localStorage.setItem('everyread-font-scale', String(scale))
+}
+fontDec.addEventListener('click', () => adjustFont(-0.15))
+fontInc.addEventListener('click', () => adjustFont(0.15))
+
+const fontSelect = document.getElementById('font-select')
+for (const { id, name } of FONTS) fontSelect.append(new Option(name, id))
+const fontId = () => {
+  const id = localStorage.getItem('everyread-font')
+  return FONTS.some(f => f.id === id) ? id : ''
+}
+/** The chosen font, or null for the book's own (also when it can't load). */
+async function readingFont() {
+  try {
+    return fontId() ? await loadFont(fontId()) : null
+  } catch (e) {
+    console.error('everyread: could not load the reading font', e)
+    return null
+  }
+}
+
+const LINE_MIN = 1.2, LINE_MAX = 2.4
+const lineReset = document.getElementById('line-reset')
+const lineHeight = () => { // null = default
+  const n = parseFloat(localStorage.getItem('everyread-line-height'))
+  return n >= LINE_MIN && n <= LINE_MAX ? n : null
+}
+function stepLineHeight(dir) {
+  // whole tenths; from the default, on to the next tenth in that direction
+  const tenths = Math.round((lineHeight() ?? engine?.defaultLineHeight ?? 1.55) * 100) / 10
+  const next = (dir > 0 ? Math.floor(tenths) + 1 : Math.ceil(tenths) - 1) / 10
+  localStorage.setItem('everyread-line-height', String(Math.min(LINE_MAX, Math.max(LINE_MIN, next))))
+  applyTypography()
+}
+document.getElementById('line-dec').addEventListener('click', () => stepLineHeight(-1))
+document.getElementById('line-inc').addEventListener('click', () => stepLineHeight(1))
+lineReset.addEventListener('click', () => {
+  localStorage.removeItem('everyread-line-height')
+  applyTypography()
+})
+fontSelect.addEventListener('change', () => {
+  localStorage.setItem('everyread-font', fontSelect.value)
+  applyTypography()
+})
+
+async function applyTypography() {
+  showTypography()
+  const id = fontId()
+  const font = await readingFont()
+  if (id === fontId()) engine?.setTypography?.({ font, lineHeight: lineHeight() })
+}
+function showTypography() {
+  fontSelect.value = fontId()
+  lineReset.textContent = lineHeight()?.toFixed(1) ?? t('line_default')
+  // PDFs, comics and fixed-layout books have no text to restyle
+  for (const id of ['font-row', 'line-row'])
+    document.getElementById(id).hidden = !engine?.canSetTypography
+}
 
 // ---------- progress slider ----------
 
@@ -1242,6 +1316,7 @@ function refreshUiText() {
   fillTranslateTargets()
   updateAutoResumeToggle()
   updateListenBtn()
+  showTypography()
   refreshReadingTime?.()
   updateStatsRow().catch(() => {})
   if (!syncModal.hidden) refreshSyncUI()

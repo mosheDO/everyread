@@ -1519,10 +1519,209 @@ def turning(p):
     print(f'TURNING: {len(PASS) - pass_before} checks passed')
 
 
+def typography(p):
+    """Reading fonts, line spacing and text size (applied, measured, remembered),
+    and hidden bars giving their space to the page without losing the place."""
+    print('\n[typography] fonts, line spacing, full page')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+
+    DOC = "document.querySelector('foliate-view').renderer.getContents()[0].doc"
+    STYLE = """prop => { const d = %s, el = d.querySelector('p')
+        return d.defaultView.getComputedStyle(el)[prop] }""" % DOC
+    LINE = """() => { const d = %s, cs = d.defaultView.getComputedStyle(d.querySelector('p'))
+        return Math.round(parseFloat(cs.lineHeight) / parseFloat(cs.fontSize) * 100) / 100 }""" % DOC
+    # families whose files were really downloaded and used, per subset
+    LOADED = """() => [...%s.fonts].filter(f => f.status === 'loaded')
+        .map(f => f.family.replace(/"/g, '') + (f.unicodeRange.includes('U+590') ? ' hebrew' : ' latin'))""" % DOC
+    BOX = """() => { const r = document.querySelector('#reader-container').getBoundingClientRect()
+        return { top: r.top, height: r.height, view: innerHeight } }"""
+    # first words on the page, and whether a given text is on it
+    ON_PAGE = """snippet => { const v = document.querySelector('foliate-view')
+        const r = v.lastLocation.range
+        return r.toString().includes(snippet) }"""
+    PAGE_TEXT = "() => document.querySelector('foliate-view').lastLocation.range.toString()"
+
+    def open_book(file, device='Pixel 7', name=None):
+        opts = p.devices[device] if device else {'viewport': {'width': 1280, 'height': 900}}
+        ctx = browser.new_context(**{**opts, 'locale': 'en-US'})
+        ctx.add_init_script("localStorage.setItem('everyread-guide-seen', '1')")
+        page = ctx.new_page()
+        page.set_default_timeout(15000)
+        page.goto(BASE, wait_until='networkidle')
+        page.set_input_files('#file-input', file)
+        page.locator('.book-card').first.click()
+        page.wait_for_selector('#reader-view[data-ready]')
+        page.wait_for_timeout(500)
+        return ctx, page
+
+    def settings(page):
+        page.locator('#menu-btn').click()
+        page.locator('#sheet-tabs button[data-tab="settings"]').click()
+
+    def close_settings(page):
+        page.keyboard.press('Escape')
+        page.wait_for_selector('#reader-sheet[hidden]', state='attached')
+
+    def center(page):
+        v = page.viewport_size
+        (page.touchscreen.tap if page.evaluate("() => 'ontouchstart' in window")
+         else page.mouse.click)(v['width'] // 2, v['height'] // 2)
+        page.wait_for_timeout(450)
+
+    # ---- fonts + spacing in an English book ----
+    ctx, page = open_book(EPUB)
+    ok('book opens in its own font', 'Everyread' not in page.evaluate(STYLE, 'fontFamily'))
+    default_line = page.evaluate(LINE)
+    ok('page number shows as soon as the book opens',
+       page.locator('#reader-progress').text_content().startswith('p. '))
+    settings(page)
+    ids = page.locator('#font-select option').evaluate_all('os => os.map(o => o.value)')
+    ok('six fonts besides the book\'s own', len(ids) == 7 and ids[0] == '', str(ids))
+    for font in ids[1:]:
+        page.select_option('#font-select', font)
+        page.wait_for_function(f"() => ({LOADED})().includes('Everyread {font} latin')")
+        ok(f'{font} is applied and loaded',
+           page.evaluate(STYLE, 'fontFamily').startswith(f'"Everyread {font}"'))
+    page.locator('#line-inc').click()
+    ok('+ goes to the next tenth', page.locator('#line-reset').inner_text() == '1.6')
+    for _ in range(4):
+        page.locator('#line-inc').click()
+    page.wait_for_timeout(300)
+    ok('line spacing applies to paragraphs', page.evaluate(LINE) == 2, f'{page.evaluate(LINE)}')
+    for _ in range(9):
+        page.locator('#line-inc').click()
+    ok('line spacing stops at its maximum', page.locator('#line-reset').inner_text() == '2.4')
+    page.locator('#line-reset').click()
+    page.wait_for_timeout(300)
+    ok('the value button returns to the default', page.evaluate(LINE) == default_line)
+    page.locator('#line-inc').click()
+    page.locator('#font-inc').click()
+    page.wait_for_timeout(300)
+    page.screenshot(path=f'{SHOTS}/20-typography-settings.png')
+    size = page.evaluate(CONTENT_FONT)
+    page.reload(wait_until='networkidle')
+    page.wait_for_selector('#reader-view[data-ready]')
+    ok('font, spacing and size are remembered',
+       'opendyslexic' in page.evaluate(STYLE, 'fontFamily') and page.evaluate(LINE) == 1.6
+       and page.evaluate(CONTENT_FONT) == size, f'{size}px')
+    settings(page)
+    ok('controls show the remembered choice', page.input_value('#font-select') == 'opendyslexic'
+       and page.locator('#line-reset').inner_text() == '1.6')
+    page.select_option('#font-select', '')
+    page.wait_for_function(f"() => !({STYLE})('fontFamily').includes('Everyread')")
+    ok('back to the book\'s own font', True)
+    close_settings(page)
+
+    # ---- the book's own stylesheet must not win over the reader's choice ----
+    page.evaluate("""() => { const d = %s, s = d.createElement('style')
+        s.textContent = 'p { line-height: 1.1; font-family: monospace }'
+        d.head.append(s) }""" % DOC)
+    settings(page)
+    page.select_option('#font-select', 'heebo')
+    page.wait_for_function(f"() => ({STYLE})('fontFamily').includes('heebo')")
+    ok('choices override the book\'s own styles', page.evaluate(LINE) == 1.6)
+    close_settings(page)
+
+    # ---- hidden bars give their space to the page, and the place is kept ----
+    page.keyboard.press('ArrowRight')
+    page.wait_for_timeout(600)
+    before = page.evaluate(BOX)
+    start = page.evaluate(PAGE_TEXT).strip()[:30]
+    page.screenshot(path=f'{SHOTS}/21-bars-shown.png')
+    center(page)
+    full = page.evaluate(BOX)
+    ok('EPUB: hidden bars leave the whole screen to the page',
+       full['top'] == 0 and full['height'] == full['view'] > before['height'], f'{before} -> {full}')
+    ok('EPUB: the text fills it', page.evaluate(PAGE_FILL) > 0.9)
+    page.screenshot(path=f'{SHOTS}/22-bars-hidden.png')
+    kept = page.evaluate(ON_PAGE, start)
+    for _ in range(6):
+        center(page)
+        kept = kept and page.evaluate(ON_PAGE, start)
+    center(page)
+    ok('EPUB: showing the bars restores the page area', page.evaluate(BOX) == before)
+    ok('EPUB: the place is kept however often the bars are toggled',
+       kept and page.evaluate(ON_PAGE, start), start)
+    ctx.close()
+
+    # ---- Hebrew letters: own glyphs, or the matching Hebrew font ----
+    ctx, page = open_book(HEBREW)
+    settings(page)
+    for font, letters in (('frank-ruhl-libre', 'frank-ruhl-libre'), ('david-libre', 'david-libre'),
+                          ('heebo', 'heebo'), ('literata', 'frank-ruhl-libre'),
+                          ('atkinson-hyperlegible', 'heebo'), ('opendyslexic', 'heebo')):
+        page.select_option('#font-select', font)
+        page.wait_for_function(f"() => ({STYLE})('fontFamily').includes('{font}')"
+                               f" && ({LOADED})().includes('Everyread {letters} hebrew')")
+        ok(f'Hebrew text in {font} uses {letters} letters', True)
+    page.select_option('#font-select', 'frank-ruhl-libre')
+    close_settings(page)
+    center(page)
+    page.screenshot(path=f'{SHOTS}/23-hebrew-full-page.png')
+    ctx.close()
+
+    # ---- desktop: full height, readable line length ----
+    ctx, page = open_book(EPUB, device=None)
+    center(page)
+    ok('desktop: hidden bars leave the whole height', page.evaluate(BOX)['height'] == 900)
+    width = page.evaluate("() => { const d = %s; return d.querySelector('p').getClientRects()[0].width }" % DOC)
+    ok('desktop: lines stay at a readable width', width <= 640, f'{width:.0f}px')
+    page.screenshot(path=f'{SHOTS}/24-desktop-full-page.png')
+    ctx.close()
+
+    # ---- PDF: scales up; nothing to restyle ----
+    ctx, page = open_book(PDF, device=None)
+    PDF_H = "() => document.querySelector('canvas.pdf-page.front').getBoundingClientRect().height"
+    h = page.evaluate(PDF_H)
+    center(page)
+    page.wait_for_function(f"h => ({PDF_H})() > h + 20", arg=h)
+    ok('PDF: the page grows into the space', page.evaluate(PDF_H) <= 900,
+       f'{h:.0f}px -> {page.evaluate(PDF_H):.0f}px')
+    # a turn immediately followed by a resize must keep the turned page
+    page.keyboard.press('ArrowRight')
+    page.set_viewport_size({'width': 1280, 'height': 700})
+    page.wait_for_function(f"() => {{ const h = ({PDF_H})(); return h > 500 && h <= 700 }}")
+    ok('PDF: resizing during a turn keeps the turned page',
+       page.locator('#reader-progress').text_content().startswith('2 / 2'))
+    center(page)
+    settings(page)
+    ok('PDF: no font or spacing controls',
+       not visible(page, '#font-row') and not visible(page, '#line-row'))
+    ctx.close()
+
+    # ---- plain text ----
+    text = '\n\n'.join(f'Paragraph {i}. ' + 'Plain words that wrap over a few lines. ' * 6
+                       for i in range(1, 121))
+    ctx, page = open_book({'name': 'plain.txt', 'mimeType': 'text/plain', 'buffer': text.encode()})
+    TOP = """() => { const s = document.querySelector('.text-scroll')
+        return { top: s.scrollTop, place: s.scrollTop / s.scrollHeight, h: s.clientHeight } }"""
+    page.evaluate("() => { const s = document.querySelector('.text-scroll'); s.scrollTop = s.scrollHeight / 2 }")
+    page.wait_for_timeout(200)
+    a = page.evaluate(TOP)
+    center(page)
+    b = page.evaluate(TOP)
+    ok('TXT: hidden bars leave the whole screen, same line on top',
+       b['h'] == page.viewport_size['height'] and abs(a['top'] - b['top']) <= 1, f'{a} -> {b}')
+    center(page)
+    settings(page)
+    page.select_option('#font-select', 'david-libre')
+    for _ in range(4):
+        page.locator('#line-inc').click()
+    page.wait_for_timeout(400)
+    cs = page.evaluate("""() => { const cs = getComputedStyle(document.querySelector('.text-scroll'))
+        return [cs.fontFamily, parseFloat(cs.lineHeight) / parseFloat(cs.fontSize)] }""")
+    c = page.evaluate(TOP)
+    ok('TXT: font and spacing apply', 'david-libre' in cs[0] and abs(cs[1] - 2.1) < .01, str(cs))
+    ok('TXT: the place is kept', abs(c['place'] - a['place']) < .005, f"{a['place']:.4f} -> {c['place']:.4f}")
+    ctx.close()
+    browser.close()
+    print(f'TYPOGRAPHY: {len(PASS) - pass_before} checks passed')
+
+
 def main():
     global pass_before
     journeys = [desktop, mobile, upgrade, duplicates, sync, intake, resume,
-                language, storage, turning]
+                language, storage, turning, typography]
     wanted = sys.argv[2:]
     unknown = set(wanted) - {j.__name__ for j in journeys}
     if unknown:

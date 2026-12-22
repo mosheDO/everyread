@@ -947,7 +947,13 @@ export class Paginator extends HTMLElement {
             const { x, y, x0, y0, vx, vy } = this.#touchState
             const dx = x0 - x, dy = y0 - y
             // a wobbly tap is not a swipe: settle back on the current page
-            if (Math.hypot(dx, dy) <= 12) return this.snap(0, 0)
+            if (Math.hypot(dx, dy) <= 12) {
+                // nothing moved: keep the anchor. Re-anchoring to the page's
+                // start on every tap makes the reader's place creep backwards
+                // when taps also resize the page (hiding/showing the bars)
+                if (Math.abs(this.containerPosition - this.#scrollBounds[0]) < 1) return
+                return this.snap(0, 0)
+            }
             // a clear swipe always moves one page, however slow it ended —
             // unless the finger was heading back when it lifted
             const [main, cross, v] = this.#vertical ? [dy, dx, vy] : [dx, dy, vx]

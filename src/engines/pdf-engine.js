@@ -168,9 +168,11 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
     return vp
   }
 
+  const containerSize = () => `${container.clientWidth}x${container.clientHeight}`
   async function render(showPage = current) {
     if (rendering) { queued = showPage; return }
     rendering = true
+    const size = containerSize()
     try {
       const back = 1 - front
       const vp = await renderPageInto(canvases[back], showPage, scaleDelta)
@@ -193,8 +195,10 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
       if (queued != null) {
         const q = queued
         queued = null
-        if (q !== current) render(q).catch(() => {})
+        if (q !== current) return void render(q).catch(() => {})
       }
+      // the page area changed meanwhile (bars hidden or shown): fit it again
+      if (size !== containerSize()) render().catch(() => {})
     }
   }
 
@@ -207,7 +211,8 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
     }, { timeout: 800 })
   }
 
-  const ro = new ResizeObserver(() => render().catch(() => {}))
+  // (never queue behind a render in progress: that would undo its page turn)
+  const ro = new ResizeObserver(() => { if (!rendering) render().catch(() => {}) })
   ro.observe(container)
 
   // ---- taps (canvas is in the main document) + pinch zoom ----
