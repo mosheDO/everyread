@@ -5,6 +5,7 @@ import { makeBook } from '../vendor/foliate-js/view.js'
 import '../vendor/foliate-js/view.js' // registers <foliate-view>
 import { Overlayer } from '../vendor/foliate-js/overlayer.js'
 import { FootnoteHandler } from '../vendor/foliate-js/footnotes.js'
+import { tf } from '../i18n.js'
 
 /**
  * Open a book file in a container.
@@ -241,15 +242,15 @@ export async function createFoliateReader({
       const pg = r?.pages > 0 ? Math.min(Math.max(r.page + 1, 1), r.pages) : null
       if (d.pageItem) {
         // publisher page-list: exact print-style pages
-        label = `Page ${d.pageItem.current} / ${d.pageItem.total}`
+        label = tf('page_print', d.pageItem.current, d.pageItem.total)
         footer = String(d.pageItem.current)
       } else if (pg != null) {
         const book = pnMode === 'book' ? bookNumbering(pg, r) : null
         if (book) {
-          label = `p. ${book.bookPage} / ${book.bookTotal}`
+          label = tf('page_of', book.bookPage, book.bookTotal)
           footer = String(book.bookPage)
         } else {
-          label = `p. ${pg} / ${r.pages}`
+          label = tf('page_of', pg, r.pages)
           footer = String(pg)
         }
       } else if (d.section?.current != null) {
@@ -360,6 +361,8 @@ export async function createFoliateReader({
       pnMode = mode
       if (lastRelocate) emitRelocate(lastRelocate)
     },
+    // re-label in the current UI language
+    refreshLabel: () => { if (lastRelocate) emitRelocate(lastRelocate) },
     // async generator: yields {progress}, {label, subitems:[{cfi, excerpt}]}, 'done'
     search: query => view.search({ query }),
     clearSearch: () => view.clearSearch(),

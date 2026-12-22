@@ -1121,6 +1121,103 @@ def resume(p):
     browser.close()
     print(f'RESUME: {len(PASS) - pass_before} checks passed')
 
+# ---------------------------------------------------------------- run 8: language
+def language(p):
+    """Hebrew UI: switch, persistence, RTL shell — while book content and
+    page turns stay independent of the shell direction."""
+    print('\n[language] Hebrew + English UI')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    ctx = browser.new_context(viewport={'width': 1280, 'height': 900}, locale='en-US')
+    page = ctx.new_page()
+    page.set_default_timeout(20000)
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    ROOT = "() => [document.documentElement.lang, document.documentElement.dir]"
+
+    page.goto(BASE, wait_until='networkidle')
+    page.evaluate("() => localStorage.setItem('everyread-auto-resume', '0')")
+    ok('English browser starts in English', page.evaluate(ROOT) == ['en', 'ltr'])
+    ok('empty-library message keeps its emphasis',
+       page.locator('#empty-msg b').inner_text() == 'on this device')
+    page.select_option('#ui-lang-select', 'he')
+    ok('switching to Hebrew flips the shell', page.evaluate(ROOT) == ['he', 'rtl'])
+    ok('library strings are Hebrew',
+       'הוספת ספרים' in page.locator('label[for="file-input"]').inner_text()
+       and 'הספרייה שלכם ריקה' in page.locator('#empty-msg').inner_text())
+    page.reload(wait_until='networkidle')
+    ok('language survives a reload', page.evaluate(ROOT) == ['he', 'rtl'])
+
+    # read a little, return: the continue banner must render (regression: a
+    # local named `t` shadowed the translate function and broke the library)
+    page.set_input_files('#file-input', EPUB)
+    page.wait_for_selector('.book-card')
+    page.locator('.book-card').first.click()
+    page.wait_for_selector('#reader-view[data-ready]')
+    f0 = page.evaluate(FRACTION)
+    page.keyboard.press('ArrowRight')
+    page.wait_for_function(f"() => (%s)() > {f0}" % FRACTION)
+    f1 = page.evaluate(FRACTION)
+    ok('pages still turn forward in an RTL shell', f1 > f0, f'{f0:.4f} -> {f1:.4f}')
+    fill = page.evaluate(PAGE_FILL)
+    ok('book page still fills the view', fill >= 0.85, f'{100*fill:.0f}%')
+    page.wait_for_function(
+        "() => document.querySelector('#seek-label').textContent.includes('עמ׳')")
+    ok('page label is Hebrew', True, page.locator('#seek-label').inner_text())
+
+    page.click('#menu-btn')
+    page.wait_for_selector('#reader-sheet:not([hidden])')
+    page.wait_for_timeout(300)  # drop animation
+    menu, sheet = (page.locator(s).bounding_box() for s in ('#menu-btn', '#reader-sheet'))
+    ok('menu sheet opens under the menu button',
+       sheet['x'] <= menu['x'] + menu['width'] and menu['x'] <= sheet['x'] + sheet['width'],
+       f"button x={menu['x']:.0f}, sheet x={sheet['x']:.0f}")
+    page.click('button[data-tab="settings"]')
+    page.screenshot(path=f'{SHOTS}/07-hebrew-settings.png')
+    ok('settings are Hebrew',
+       'גודל טקסט' in page.locator('#sheet-tab-settings').inner_text())
+
+    # live switch inside the reader, both ways
+    page.select_option('#reader-lang-select', 'en')
+    ok('switching back to English in the reader', page.evaluate(ROOT) == ['en', 'ltr']
+       and page.locator('#auto-resume-toggle').inner_text() == 'Off'
+       and page.locator('#seek-label').inner_text().startswith('p. '))
+    page.select_option('#reader-lang-select', 'he')
+    page.keyboard.press('Escape')   # close sheet
+    page.keyboard.press('Escape')   # close book
+    page.wait_for_selector('#continue-reading:not([hidden])')
+    ok('continue banner renders in Hebrew',
+       'המשך קריאה' in page.locator('#continue-reading').inner_text())
+    page.screenshot(path=f'{SHOTS}/08-hebrew-library.png')
+    ok('no page errors during the language flow', errors == [], str(errors[:1]))
+    ctx.close()
+
+    # a Hebrew phone: right language from the first launch, nothing overflows
+    ctx = browser.new_context(**p.devices['iPhone 13'], locale='he-IL')
+    page = ctx.new_page()
+    page.goto(BASE, wait_until='networkidle')
+    ok('Hebrew browser starts in Hebrew', page.evaluate(ROOT) == ['he', 'rtl'])
+    for lang in ('he', 'en'):
+        page.select_option('#ui-lang-select', lang)
+        # scrollWidth misses overflow off the left edge in RTL: measure boxes
+        off = page.evaluate("""() => [...document.querySelectorAll('#library-view .topbar *')]
+            .filter(e => e.offsetParent && e.tagName !== 'OPTION')
+            .map(e => e.getBoundingClientRect())
+            .filter(r => r.width && (r.left < -1 || r.right > innerWidth + 1)).length""")
+        ok(f'top bar fits a phone ({lang})', off == 0, f'{off} clipped')
+    page.select_option('#ui-lang-select', 'he')
+    page.screenshot(path=f'{SHOTS}/09-hebrew-mobile.png')
+    page.set_input_files('#file-input', EPUB)
+    page.wait_for_selector('.book-card')
+    page.locator('.book-card').first.tap()
+    page.wait_for_selector('#reader-view[data-ready]')
+    page.locator('#menu-btn').tap()
+    page.locator('#sheet-tabs button[data-tab="settings"]').tap()
+    page.wait_for_timeout(300)
+    page.screenshot(path=f'{SHOTS}/10-hebrew-mobile-settings.png')
+
+    browser.close()
+    print(f'LANGUAGE: {len(PASS) - pass_before} checks passed')
+
 pass_before = None
 def main():
     global pass_before
@@ -1138,6 +1235,8 @@ def main():
         intake(p)
         pass_before = len(PASS)
         resume(p)
+        pass_before = len(PASS)
+        language(p)
     print(f'\nALL {len(PASS)} CHECKS PASSED')
 
 if __name__ == '__main__':

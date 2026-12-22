@@ -4,6 +4,7 @@
 // are CORS-enabled. Nothing ever passes through a server we control.
 
 import { getClientId } from './config.js'
+import { t } from './i18n.js'
 
 const GIS_SRC = 'https://accounts.google.com/gsi/client'
 const API_ROOT = 'https://www.googleapis.com/drive/v3'
@@ -19,7 +20,7 @@ const loadGis = () => {
     const s = document.createElement('script')
     s.src = GIS_SRC
     s.onload = () => resolve()
-    s.onerror = () => reject(new Error('Failed to load Google sign-in'))
+    s.onerror = () => reject(new Error(t('err_google_load')))
     document.head.append(s)
   })
   return gisLoading
@@ -29,7 +30,7 @@ const loadGis = () => {
  *  chooser; otherwise silent re-consent while the user has a live session. */
 export async function requestToken(interactive = true) {
   const clientId = getClientId()
-  if (!clientId) throw new Error('Google sign-in is not configured')
+  if (!clientId) throw new Error(t('err_google_config'))
   await loadGis()
   return new Promise((resolve, reject) => {
     const client = window.google.accounts.oauth2.initTokenClient({

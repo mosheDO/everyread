@@ -14,27 +14,28 @@
       <header class="topbar">
         <h1>Everyread</h1>
         <div class="topbar-actions">
-          <label class="btn primary" for="file-input" title="Add books">+ <span class="long">Add books</span></label>
+          <label class="btn primary" for="file-input" title="Add books" data-i18n-title="add_books">+ <span class="long" data-i18n="add_books">Add books</span></label>
           <input id="file-input" type="file" multiple hidden
                  accept=".epub,.mobi,.azw3,.fb2,.pdf,.cbz,.txt,.md,application/epub+zip" />
-          <button id="sync-btn" class="btn icon" title="Sync with Google Drive" hidden>⇅</button>
-          <select id="theme-select" title="Theme">
-            <option value="light">Light</option>
-            <option value="sepia">Sepia</option>
-            <option value="dark">Dark</option>
+          <button id="sync-btn" class="btn icon" title="Sync with Google Drive" data-i18n-title="sync_btn_title" hidden>⇅</button>
+          <select id="ui-lang-select" class="ui-lang" title="Language" data-i18n-title="language"></select>
+          <select id="theme-select" title="Theme" data-i18n-title="theme">
+            <option value="light" data-i18n="theme_light">Light</option>
+            <option value="sepia" data-i18n="theme_sepia">Sepia</option>
+            <option value="dark" data-i18n="theme_dark">Dark</option>
           </select>
         </div>
       </header>
 
-      <div id="drop-hint" hidden>Drop books to add them to your library</div>
+      <div id="drop-hint" data-i18n="drop_hint" hidden>Drop books to add them to your library</div>
 
       <div id="library-toolbar" hidden>
-        <input id="library-search" type="search" placeholder="Search your books…" />
-        <select id="library-sort" title="Sort by">
-          <option value="recent">Recent</option>
-          <option value="title">Title</option>
-          <option value="author">Author</option>
-          <option value="progress">Progress</option>
+        <input id="library-search" type="search" placeholder="Search your books…" data-i18n-ph="search_books" />
+        <select id="library-sort" title="Sort by" data-i18n-title="sort_by">
+          <option value="recent" data-i18n="sort_recent">Recent</option>
+          <option value="title" data-i18n="sort_title">Title</option>
+          <option value="author" data-i18n="sort_author">Author</option>
+          <option value="progress" data-i18n="sort_progress">Progress</option>
         </select>
       </div>
 
@@ -52,39 +53,40 @@
     <!-- Reader view -->
     <section id="reader-view" hidden>
       <header class="topbar reader-bar" id="reader-topbar">
-        <button id="back-btn" class="btn icon" title="Back to library">←</button>
-        <div id="reader-title" class="reader-title"></div>
+        <button id="back-btn" class="btn icon" title="Back to library" data-i18n-title="back_to_library">←</button>
+        <div id="reader-title" class="reader-title" dir="auto"></div>
         <div id="reader-progress" class="reader-progress"></div>
         <button id="bookmark-btn" class="btn icon" title="Bookmark this page" hidden>☆</button>
         <button id="listen-btn" class="btn icon" title="Read aloud" hidden>▶︎</button>
-        <button id="menu-btn" class="btn icon" title="Contents & settings">☰</button>
+        <button id="menu-btn" class="btn icon" title="Contents &amp; settings" data-i18n-title="menu_title">☰</button>
       </header>
 
-      <main id="reader-container"></main>
+      <!-- ltr: the engines set the book's own direction; the shell's must not leak in -->
+      <main id="reader-container" dir="ltr"></main>
 
       <!-- bottom seek bar -->
       <div id="seek-bar">
-        <input id="progress-slider" type="range" min="0" max="1000" value="0" step="1"
-               aria-label="Reading position" />
+        <input id="progress-slider" type="range" dir="ltr" min="0" max="1000" value="0" step="1"
+               aria-label="Reading position" data-i18n-aria="reading_position" />
         <span id="seek-label"></span>
       </div>
 
       <!-- text-selection bar: save highlights & quotes -->
       <div id="selection-bar" hidden>
-        <span id="selection-text"></span>
+        <span id="selection-text" dir="auto"></span>
         <div class="selection-actions">
-          <button id="sel-highlight" class="btn small" title="Mark this text">Highlight</button>
-          <button id="sel-quote" class="btn small primary" title="Save as a quote (with a note)">Quote</button>
-          <button id="sel-lookup" class="btn small" title="Define (English dictionary)">Look up</button>
-          <button id="sel-translate" class="btn small" title="Translate the selection">Translate</button>
-          <button id="sel-dismiss" class="btn icon small" title="Dismiss">×</button>
+          <button id="sel-highlight" class="btn small" title="Mark this text" data-i18n-title="sel_highlight_title" data-i18n="sel_highlight">Highlight</button>
+          <button id="sel-quote" class="btn small primary" title="Save as a quote (with a note)" data-i18n-title="sel_quote_title" data-i18n="sel_quote">Quote</button>
+          <button id="sel-lookup" class="btn small" title="Define (English dictionary)" data-i18n-title="sel_lookup_title" data-i18n="sel_lookup">Look up</button>
+          <button id="sel-translate" class="btn small" title="Translate the selection" data-i18n-title="sel_translate_title" data-i18n="sel_translate">Translate</button>
+          <button id="sel-dismiss" class="btn icon small" title="Dismiss" data-i18n-title="sel_dismiss">×</button>
         </div>
       </div>
 
       <!-- dictionary popup -->
       <div id="dict-pop" hidden>
         <div class="dict-card">
-          <button id="dict-close" class="btn icon small" title="Close">×</button>
+          <button id="dict-close" class="btn icon small" title="Close" data-i18n-title="close">×</button>
           <div id="dict-body"></div>
         </div>
       </div>
@@ -92,8 +94,8 @@
       <!-- footnote popup -->
       <div id="footnote-pop" hidden>
         <div class="footnote-card">
-          <button id="footnote-close" class="btn icon small" title="Close">×</button>
-          <div id="footnote-body"></div>
+          <button id="footnote-close" class="btn icon small" title="Close" data-i18n-title="close">×</button>
+          <div id="footnote-body" dir="ltr"></div>
         </div>
       </div>
 
@@ -101,18 +103,18 @@
       <div id="sheet-backdrop" hidden></div>
       <aside id="reader-sheet" hidden>
         <nav class="sheet-tabs" id="sheet-tabs">
-          <button data-tab="toc" class="active">Contents</button>
-          <button data-tab="search">Search</button>
-          <button data-tab="quotes">Quotes</button>
-          <button data-tab="bookmarks">Marks</button>
+          <button data-tab="toc" class="active" data-i18n="tab_toc">Contents</button>
+          <button data-tab="search" data-i18n="tab_search">Search</button>
+          <button data-tab="quotes" data-i18n="tab_quotes">Quotes</button>
+          <button data-tab="bookmarks" data-i18n="tab_marks">Marks</button>
           <button data-tab="settings">Aa</button>
         </nav>
         <div id="sheet-tab-toc" class="sheet-panel"><div id="toc-wrap"></div></div>
         <div id="sheet-tab-search" class="sheet-panel" hidden>
           <form id="search-form">
             <input id="search-input" type="search" placeholder="Search in book…"
-                   autocomplete="off" />
-            <button type="submit" class="btn small primary">Find</button>
+                   data-i18n-ph="search_in_book" autocomplete="off" />
+            <button type="submit" class="btn small primary" data-i18n="find">Find</button>
           </form>
           <div id="search-status" class="hint" hidden></div>
           <div id="search-results"></div>
@@ -121,45 +123,49 @@
         <div id="sheet-tab-bookmarks" class="sheet-panel" hidden><div id="bookmarks-list"></div></div>
         <div id="sheet-tab-settings" class="sheet-panel" hidden>
           <div class="setting-row">
-            <span class="setting-label">Text size</span>
-            <div class="stepper">
-              <button id="font-dec" class="btn icon" title="Smaller">A−</button>
-              <button id="font-inc" class="btn icon" title="Larger">A+</button>
+            <span class="setting-label" data-i18n="text_size">Text size</span>
+            <div class="stepper" dir="ltr">
+              <button id="font-dec" class="btn icon" title="Smaller" data-i18n-title="smaller">A−</button>
+              <button id="font-inc" class="btn icon" title="Larger" data-i18n-title="larger">A+</button>
             </div>
           </div>
           <div class="setting-row">
-            <span class="setting-label">Page numbers</span>
+            <span class="setting-label" data-i18n="page_numbers">Page numbers</span>
             <div class="theme-row" id="page-mode-row">
-              <button data-page-mode="book" class="btn">Book</button>
-              <button data-page-mode="chapter" class="btn">Chapter</button>
-              <button data-page-mode="off" class="btn">Off</button>
+              <button data-page-mode="book" class="btn" data-i18n="pn_book">Book</button>
+              <button data-page-mode="chapter" class="btn" data-i18n="pn_chapter">Chapter</button>
+              <button data-page-mode="off" class="btn" data-i18n="pn_off">Off</button>
             </div>
           </div>
           <div class="setting-row">
-            <span class="setting-label">Open last book</span>
-            <button id="auto-resume-toggle" class="btn small" title="Resume the last-read book when the app opens">On</button>
+            <span class="setting-label" data-i18n="open_last_book">Open last book</span>
+            <button id="auto-resume-toggle" class="btn small" title="Resume the last-read book when the app opens" data-i18n-title="open_last_book_title">On</button>
           </div>
           <div class="setting-row">
-            <span class="setting-label">Reading time</span>
+            <span class="setting-label" data-i18n="reading_time">Reading time</span>
             <span class="setting-value" id="reading-time" data-seconds="0">0s</span>
           </div>
           <div class="setting-row">
-            <span class="setting-label">Streak</span>
+            <span class="setting-label" data-i18n="streak">Streak</span>
             <span class="setting-value" id="stats-streak">—</span>
           </div>
           <div class="setting-row">
-            <span class="setting-label">Translate into</span>
-            <select id="translate-target" title="Translation target language"></select>
+            <span class="setting-label" data-i18n="translate_into">Translate into</span>
+            <select id="translate-target" title="Translate into" data-i18n-title="translate_into"></select>
           </div>
           <div class="setting-row">
-            <span class="setting-label">Theme</span>
+            <span class="setting-label" data-i18n="language">Language</span>
+            <select id="reader-lang-select" class="ui-lang" title="Language" data-i18n-title="language"></select>
+          </div>
+          <div class="setting-row">
+            <span class="setting-label" data-i18n="theme">Theme</span>
             <div class="theme-row" id="reader-theme-row">
-              <button data-theme="light" class="btn">Light</button>
-              <button data-theme="sepia" class="btn">Sepia</button>
-              <button data-theme="dark" class="btn">Dark</button>
+              <button data-theme="light" class="btn" data-i18n="theme_light">Light</button>
+              <button data-theme="sepia" class="btn" data-i18n="theme_sepia">Sepia</button>
+              <button data-theme="dark" class="btn" data-i18n="theme_dark">Dark</button>
             </div>
           </div>
-          <p class="hint">Tap the middle of the page to hide the bars; tap again to show them.</p>
+          <p class="hint" data-i18n="immersive_hint">Tap the middle of the page to hide the bars; tap again to show them.</p>
         </div>
       </aside>
     </section>
@@ -167,21 +173,21 @@
     <!-- Drive sync modal -->
     <div id="sync-modal" hidden>
       <div class="sync-card">
-        <button id="sync-close" class="btn icon small" title="Close">×</button>
-        <h3>Drive sync</h3>
-        <p class="sync-sub">Your books back up to <b>your own Google Drive</b>
+        <button id="sync-close" class="btn icon small" title="Close" data-i18n-title="close">×</button>
+        <h3 data-i18n="sync_title">Drive sync</h3>
+        <p class="sync-sub" data-i18n-html="sync_pitch_html">Your books back up to <b>your own Google Drive</b>
           — a visible “Everyread” folder. Nothing is stored on any server of ours,
           and the app can only touch files it created.</p>
         <div id="sync-signed-out">
-          <button id="sync-signin" class="btn primary">Sign in with Google</button>
+          <button id="sync-signin" class="btn primary" data-i18n="sign_in">Sign in with Google</button>
         </div>
         <div id="sync-signed-in" hidden>
           <p id="sync-email" class="sync-email"></p>
           <div class="sync-actions">
-            <button id="sync-backup" class="btn primary">Back up now</button>
-            <button id="sync-restore" class="btn">Restore from Drive</button>
+            <button id="sync-backup" class="btn primary" data-i18n="back_up_now">Back up now</button>
+            <button id="sync-restore" class="btn" data-i18n="restore_from_drive">Restore from Drive</button>
           </div>
-          <button id="sync-signout" class="btn small">Sign out</button>
+          <button id="sync-signout" class="btn small" data-i18n="sign_out">Sign out</button>
         </div>
         <p id="sync-status" class="sync-status"></p>
         <p id="sync-last" class="sync-status"></p>
@@ -190,8 +196,8 @@
 
     <!-- update toast: shown when a new build is waiting behind the service worker -->
     <div id="update-toast" hidden>
-      <span>New version ready</span>
-      <button id="update-reload" class="btn small primary">Reload</button>
+      <span data-i18n="update_ready">New version ready</span>
+      <button id="update-reload" class="btn small primary" data-i18n="reload">Reload</button>
     </div>
     <!-- import notices: duplicates skipped -->
     <div id="dup-toast" hidden><span></span></div>
