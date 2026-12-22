@@ -170,8 +170,14 @@ export async function createFoliateReader({
   // NOTE: init() must ALWAYS be called — with no lastLocation it falls through
   // to `next()`, which is what creates the internal view and triggers the
   // first render. Skipping it leaves the paginator idle (blank screen).
+  // RESTORE BY CFI, not by the whole saved locator: resolveNavigation checks
+  // `target.fraction` FIRST, and the locator object carries a book-wide
+  // fraction — a section-size-weighted approximation that lands pages away
+  // from the exact position (seen on mobile relaunch: "restores one page
+  // ahead"). The CFI string anchors to the exact text point.
+  const restoreTarget = locator?.cfi ?? locator ?? null
   try {
-    await view.init(locator ? { lastLocation: locator } : {})
+    await view.init(restoreTarget != null ? { lastLocation: restoreTarget } : {})
   } catch {
     try { await view.goToFraction(0) } catch { /* book with no renderable sections */ }
   }

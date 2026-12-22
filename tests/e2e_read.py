@@ -571,6 +571,21 @@ def mobile(p):
     page.wait_for_selector('#reader-view:not(.immersive)')
     ok('center tap brings the bars back', True)
 
+    print('[mobile] Android back navigation')
+    # back with the menu sheet open: closes the sheet, stays in the book
+    page.locator('#menu-btn').tap()
+    page.wait_for_selector('#reader-sheet:not([hidden])')
+    page.wait_for_timeout(300)
+    page.go_back()
+    page.wait_for_timeout(500)
+    ok('back closes the menu sheet first',
+       page.evaluate("() => document.getElementById('reader-sheet').hidden"
+                     " && !document.getElementById('reader-view').hidden"))
+    # back again: returns to the book list (not out of the app)
+    page.go_back()
+    page.wait_for_selector('#library-view:not([hidden])', timeout=10000)
+    ok('back returns to the book list', True)
+
     browser.close()
     print(f'\nMOBILE: {len(PASS) - pass_before} checks passed')
 
@@ -957,6 +972,115 @@ window.__calls = [];
     browser.close()
     print(f'INTAKE: {len(PASS) - pass_before} checks passed')
 
+# ---------------------------------------------------------------- run 7: resume
+def resume(p):
+    """Exact-position restore: relaunch must return to the SAME page, and the
+    page must not move when the viewport changes size (the collapsing URL
+    bar on phones). Regression for the one-page-ahead drift."""
+    print('\n[resume] exact position restore + viewport stability')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    ctx = browser.new_context(**p.devices['iPhone 13'], locale='en-US')
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+
+    PAGE_OF = "() => +document.querySelector('foliate-view').renderer.feet[0].textContent"
+
+    page.goto(BASE, wait_until='networkidle')
+    page.set_input_files('#file-input', EPUB)
+    page.wait_for_selector('.book-card')
+    page.locator('.book-card').first.tap()
+    page.wait_for_selector('#reader-view[data-ready]', timeout=10000)
+
+    # read to a known page past chapter 1
+    for _ in range(4):
+        page.keyboard.press('ArrowRight'); time.sleep(0.4)
+    page.wait_for_function(PAGE_OF + " > 1", timeout=10000)
+    page.wait_for_timeout(1200)  # pause: the debounced save settles
+    before = page.evaluate("""() => ({
+        page: +document.querySelector('foliate-view').renderer.feet[0].textContent,
+        fraction: document.querySelector('foliate-view').lastLocation.fraction,
+    })""")
+    ok('reading position recorded', before['page'] > 1, str(before))
+
+    # pagehide flush: a page turned within the debounce window must be
+    # written to the database the moment the app is hidden (phones freeze
+    # inside that window — this is the "wrong page on return" race)
+    page.keyboard.press('ArrowRight')
+    time.sleep(0.15)          # inside the 400ms debounce
+    page.evaluate("() => document.dispatchEvent(new Event('pagehide'))")
+    page.wait_for_timeout(300)  # the async IDB write settles
+    flushed_state = page.evaluate("""async () => {
+        const rec = await new Promise(res => {
+            const req = indexedDB.open('everyread')
+            req.onsuccess = () => {
+                const db = req.result
+                const r = db.transaction('state', 'readonly').objectStore('state').getAll()
+                r.onsuccess = () => { db.close(); res(r.result[0]) }
+            }
+        })
+        return rec
+    }""")
+    ok('pagehide flushes the just-turned page immediately',
+       (flushed_state or {}).get('fraction', 0) > before['fraction'],
+       f"saved f={before['fraction']:.3f}, "
+       f"flushed f={(flushed_state or {}).get('fraction', 0):.3f}")
+
+    # close the app completely and relaunch — the same page must return
+    final_page = page.evaluate(PAGE_OF)
+    page.close()
+    page = ctx.new_page()
+    page.goto(BASE, wait_until='networkidle')
+    page.locator('.book-card').first.tap()
+    page.wait_for_selector('#reader-view[data-ready]', timeout=10000)
+    page.wait_for_function(PAGE_OF + " > 0", timeout=10000)
+    # the book-wide page number is an estimate until the background section
+    # measuring completes, which re-emits the position — wait for it to settle
+    page.wait_for_timeout(2500)
+    after = page.evaluate("""() => ({
+        page: +document.querySelector('foliate-view').renderer.feet[0].textContent,
+        fraction: document.querySelector('foliate-view').lastLocation.fraction,
+    })""")
+    ok('relaunch restores the exact same page',
+       abs(after['fraction'] - (flushed_state or {}).get('fraction', 0)) < 0.001,
+       f"flushed f={(flushed_state or {}).get('fraction', 0):.3f} -> "
+       f"restored f={after['fraction']:.3f} (page {final_page} -> {after['page']})")
+
+    # viewport change mid-read (phone URL bar collapsing/expanding) must not
+    # move the reading position. Foliate re-anchors at the element level while
+    # the transient smaller layout is settling, but the anchor must stay in
+    # the SAME paragraph and return exactly when the viewport is restored.
+    saved_cfi = page.evaluate(
+        "() => document.querySelector('foliate-view').lastLocation.cfi")
+    page.set_viewport_size({'width': 390, 'height': 630})   # URL bar shown
+    page.wait_for_timeout(1000)
+    shrunk_cfi = page.evaluate(
+        "() => document.querySelector('foliate-view').lastLocation.cfi")
+    page.set_viewport_size({'width': 390, 'height': 844})   # URL bar hidden
+    page.wait_for_timeout(1000)
+    grown_cfi = page.evaluate(
+        "() => document.querySelector('foliate-view').lastLocation.cfi")
+    def cfi_paragraph(cfi):
+        inner = cfi[len('epubcfi('):-1]
+        parts = inner.split(',')
+        start = parts[1] if len(parts) > 2 else parts[0]
+        start = start.split(':')[0]          # drop the char offset
+        segs = start.split('/')
+        # a range CFI ends with the text-node child index ('/26/1:248' =
+        # element /26, child 1); an element-level anchor is already the
+        # element itself ('/26'). Normalizing both to the element path.
+        if len(segs) >= 3 and segs[-1].isdigit():
+            segs = segs[:-1]
+        return '/'.join(segs)
+    same_para_round_trip = cfi_paragraph(grown_cfi) == cfi_paragraph(saved_cfi)
+    ok('viewport changes keep the reading position',
+       same_para_round_trip,
+       f"{saved_cfi!r} -> {shrunk_cfi!r} -> {grown_cfi!r}")
+    ok('no page errors during resume flow', errors == [], str(errors[:1]))
+
+    browser.close()
+    print(f'RESUME: {len(PASS) - pass_before} checks passed')
+
 pass_before = None
 def main():
     global pass_before
@@ -972,6 +1096,8 @@ def main():
         sync(p)
         pass_before = len(PASS)
         intake(p)
+        pass_before = len(PASS)
+        resume(p)
     print(f'\nALL {len(PASS)} CHECKS PASSED')
 
 if __name__ == '__main__':

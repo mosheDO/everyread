@@ -67,8 +67,11 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   Marks tab.
 - **Read aloud** (EPUB/MOBI/FB2): ▶︎ in the toolbar reads the book via the Web
   Speech API, highlights each sentence, follows page/section turns.
-- **Progress**: saved per book (CFI-accurate for EPUB, page for PDF) and restored
-  on reopen; cards show reading progress bars.
+- **Relaunch where you left off**: reading positions are saved by exact text
+  anchor (CFI), flushed the instant the app is hidden (no lost last page turn),
+  and restored to the same spot on any device. On Android, the **back button**
+  behaves like a native app: closes the menu sheet, then returns to the
+  library — only back *at* the library exits.
 - **Library**: sort (recent/title/author/progress), live search box, and a
   "continue reading" banner for the most recent unfinished book.
 - **Receiving books from the OS**: on Android, share a book file to Everyread
@@ -128,7 +131,7 @@ users (the e2e suite stubs Google, so CI works without this):
 
 ## Testing
 
-End-to-end browser suite — **106 checks, six journeys**:
+End-to-end browser suite — **113 checks, seven journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -151,6 +154,11 @@ End-to-end browser suite — **106 checks, six journeys**:
 - *intake*: an Android-style share POST is caught by the service worker,
   the book imports, and cache/URL are cleaned; a desktop file-handler
   launch (via a patched native launchQueue) imports its book too
+- *resume* (mobile emulation): exact-anchor relaunch restore (a
+  size-weighted fraction restore used to land pages away — caught and
+  fixed), pagehide flushes a just-turned page instantly, viewport
+  (URL-bar) changes keep the reading position; hardware back closes the
+  sheet, then the book, then exits at the library
 
 **Update resilience:** the service worker uses `skipWaiting` + `clientsClaim`
 (new builds take over after one reload) and the app shows an update toast when
