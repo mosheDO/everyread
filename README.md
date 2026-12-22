@@ -71,6 +71,12 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   on reopen; cards show reading progress bars.
 - **Library**: sort (recent/title/author/progress), live search box, and a
   "continue reading" banner for the most recent unfinished book.
+- **Receiving books from the OS**: on Android, share a book file to Everyread
+  (Files → long-press → **Share → Everyread**) and it imports automatically —
+  the service worker catches the share without any server. On desktop Chrome
+  /ChromeOS, the app registers as a **file handler**: double-clicking an
+  EPUB/PDF/etc. opens Everyread with the book. (Android's "Open with" chooser
+  is reserved for native apps — the share sheet is the supported web-app path.)
 - **Drive sync** *(premium preview)*: sign in with Google and back your whole
   library up to **your own Google Drive** — a visible "Everyread" folder with
   the book files plus a snapshot of positions, highlights, bookmarks and
@@ -122,7 +128,7 @@ users (the e2e suite stubs Google, so CI works without this):
 
 ## Testing
 
-End-to-end browser suite — **96 checks, five journeys**:
+End-to-end browser suite — **106 checks, six journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -142,6 +148,9 @@ End-to-end browser suite — **96 checks, five journeys**:
 - *sync*: a stubbed Google sign-in + fake in-memory Drive prove the full
   round-trip — back up the library, wipe the device, restore it with
   reading positions intact
+- *intake*: an Android-style share POST is caught by the service worker,
+  the book imports, and cache/URL are cleaned; a desktop file-handler
+  launch (via a patched native launchQueue) imports its book too
 
 **Update resilience:** the service worker uses `skipWaiting` + `clientsClaim`
 (new builds take over after one reload) and the app shows an update toast when
