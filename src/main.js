@@ -47,6 +47,8 @@ const dictBody = document.getElementById('dict-body')
 const dictCloseBtn = document.getElementById('dict-close')
 const footnotePop = document.getElementById('footnote-pop')
 const footnoteBody = document.getElementById('footnote-body')
+const pageGuide = document.getElementById('page-guide')
+const GUIDE_SEEN = 'everyread-guide-seen'
 const searchForm = document.getElementById('search-form')
 const searchInput = document.getElementById('search-input')
 const searchStatus = document.getElementById('search-status')
@@ -198,7 +200,8 @@ backBtn.addEventListener('click', requestCloseBook)
 window.addEventListener('popstate', e => {
   if (readerView.hidden) return
   // a sheet or popup is open: back just closes it, staying in the book
-  if (!readerSheet.hidden || !dictPop.hidden || !footnotePop.hidden) {
+  if (!pageGuide.hidden || !readerSheet.hidden || !dictPop.hidden || !footnotePop.hidden) {
+    closePageGuide()
     closeSheet()
     closeDictPop()
     closeFootnotePop()
@@ -348,6 +351,7 @@ async function openBook(id) {
       refreshBookmarkIcon()
     },
     onCenterTap: toggleImmersive,
+    onKeydown: onReaderKeydown,
     // v0.3: selection → bar; overlay ready → redraw annotations; tap → list
     onSelection: sel => {
       currentSelection = sel
@@ -385,9 +389,15 @@ async function openBook(id) {
   refreshBookmarkIcon()
   // fully open: engine handle assigned, state loaded (used by tests/automation)
   readerView.dataset.ready = '1'
+  if (matchMedia('(pointer: coarse)').matches && !localStorage.getItem(GUIDE_SEEN)) openPageGuide()
 }
 
 async function doCloseBook() {
+  // let a page turn in progress finish, so its position is the one saved
+  try {
+    await engine?.settle?.()
+    await Promise.race([engine?.turnDone?.(), new Promise(r => setTimeout(r, 1000))])
+  } catch { /* close anyway */ }
   // flush accumulated reading time into the pending state patch before writing
   if (activeBookId != null && engine && readingTickFn) {
     pendingPatch = { ...(pendingPatch ?? {}), readSeconds: readingTickFn() }
@@ -396,6 +406,7 @@ async function doCloseBook() {
   readingTickFn = null
   readingInterval = null
   refreshReadingTime = null
+  pageGuide.hidden = true
   closeSheet()
   stopTTS()
   try { engine?.clearSearch?.() } catch { /* pdf/text engines don't have it */ }
@@ -436,19 +447,48 @@ async function doCloseBook() {
 
 function toggleImmersive() { readerView.classList.toggle('immersive') }
 
+// ---------- page-turning guide ----------
+// Shown over the first book opened on a touch device; reopened from the Aa tab.
+
+function openPageGuide() {
+  if (!engine) return
+  closeSheet()
+  // zones sit where the taps really work: mirrored for right-to-left books
+  pageGuide.classList.toggle('rtl-book', !!engine.isRTL?.())
+  // only the reflowable engine turns pages by swiping
+  document.getElementById('guide-swipe').hidden = engine.engineKind !== 'foliate'
+  pageGuide.hidden = false
+  document.getElementById('guide-close').focus()
+}
+function closePageGuide() {
+  if (pageGuide.hidden) return
+  pageGuide.hidden = true
+  localStorage.setItem(GUIDE_SEEN, '1')
+}
+pageGuide.addEventListener('click', closePageGuide) // a tap anywhere dismisses it
+document.getElementById('guide-open').addEventListener('click', openPageGuide)
+
 // ---------- keyboard ----------
 
-document.addEventListener('keydown', e => {
+document.addEventListener('keydown', onReaderKeydown)
+function onReaderKeydown(e) {
   if (readerView.hidden || !engine) return
+  if (!pageGuide.hidden) {
+    if (e.key === 'Escape') closePageGuide()
+    return // the guide covers the page: don't turn it underneath
+  }
   switch (e.key) {
-    case 'ArrowLeft': case 'PageUp': engine.prev(); e.preventDefault(); break
-    case 'ArrowRight': case 'PageDown': case ' ': engine.next(); e.preventDefault(); break
+    // arrows point at a side of the page; the rest mean previous/next
+    case 'ArrowLeft': (engine.goLeft ?? engine.prev)(); e.preventDefault(); break
+    case 'ArrowRight': (engine.goRight ?? engine.next)(); e.preventDefault(); break
+    case 'PageUp': engine.prev(); e.preventDefault(); break
+    case 'PageDown': case ' ': engine.next(); e.preventDefault(); break
     case 'Escape':
       if (!readerSheet.hidden) closeSheet()
       else requestCloseBook()
       break
   }
-})
+}
 
 // ---------- reader menu sheet ----------
 
@@ -1272,6 +1312,15 @@ if ('launchQueue' in window) {
 // that window (screen off / app switch). Flush the moment we're hidden or
 // unloading, so the saved position is always the one the reader saw last.
 async function flushStateNow() {
+  // a page still sliding into place counts as turned
+  try { await engine?.settle?.() } catch { /* save what we have */ }
+  await writeStateNow()
+  // turning into the next chapter takes a moment longer: save that too, if
+  // the system lets us live long enough
+  try { await engine?.turnDone?.() } catch { return }
+  await writeStateNow()
+}
+async function writeStateNow() {
   clearTimeout(saveTimer)
   if (activeBookId == null || !engine) return
   if (readingTickFn) {

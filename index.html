@@ -99,6 +99,21 @@
         </div>
       </div>
 
+      <!-- how to turn pages: shown once on touch devices, reopened from Aa -->
+      <div id="page-guide" role="dialog" aria-modal="true" aria-labelledby="guide-title" hidden>
+        <div class="guide-zones">
+          <div class="guide-zone guide-prev"><span class="guide-arrow" aria-hidden="true"></span><span data-i18n="guide_prev">Previous page</span></div>
+          <div class="guide-zone guide-center"><span data-i18n="guide_center">Show or hide the bars</span></div>
+          <div class="guide-zone guide-next"><span class="guide-arrow" aria-hidden="true"></span><span data-i18n="guide_next">Next page</span></div>
+        </div>
+        <div class="guide-card">
+          <h3 id="guide-title" data-i18n="guide_title">Turning pages</h3>
+          <p data-i18n="guide_tap">Tap the edges of the page.</p>
+          <p id="guide-swipe" data-i18n="guide_swipe">You can also swipe sideways.</p>
+          <button id="guide-close" class="btn primary" data-i18n="guide_got_it">Got it</button>
+        </div>
+      </div>
+
       <!-- reader menu sheet -->
       <div id="sheet-backdrop" hidden></div>
       <aside id="reader-sheet" hidden>
@@ -164,6 +179,10 @@
               <button data-theme="sepia" class="btn" data-i18n="theme_sepia">Sepia</button>
               <button data-theme="dark" class="btn" data-i18n="theme_dark">Dark</button>
             </div>
+          </div>
+          <div class="setting-row">
+            <span class="setting-label" data-i18n="guide_title">Turning pages</span>
+            <button id="guide-open" class="btn small" data-i18n="guide_show">Show me how</button>
           </div>
           <p class="hint" data-i18n="immersive_hint">Tap the middle of the page to hide the bars; tap again to show them.</p>
         </div>

@@ -185,6 +185,40 @@ foliate-view { flex: 1; min-height: 0; }
 .tap-flash.right { right: 0; background: linear-gradient(270deg, rgba(128,128,128,.28), transparent); }
 @keyframes tapflash { 0% { opacity: 1 } 100% { opacity: 0 } }
 
+/* page-turning guide: labels the real tap zones (25% / 50% / 25%) */
+#page-guide {
+  position: absolute; inset: 0; z-index: 10;
+  background: rgba(10,12,18,.9); color: #f4f0e6;
+  display: flex; align-items: flex-end; justify-content: center;
+}
+#page-guide[hidden] { display: none; }
+/* sides are physical — they follow the BOOK's direction, not the UI's */
+.guide-zones { position: absolute; inset: 0; display: flex; direction: ltr; }
+.rtl-book .guide-zones { flex-direction: row-reverse; }
+.guide-zone {
+  flex: 0 0 25%; min-width: 0; padding: 0 8px 22vh; text-align: center;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  font-size: 15px; font-weight: 600; line-height: 1.35;
+}
+.guide-center { flex-basis: 50%; border-inline: 1px dashed rgba(255,255,255,.35); }
+.guide-prev, .guide-next { background: rgba(255,255,255,.08); }
+/* same height for one- and two-line labels, so the arrows line up */
+.guide-arrow + span { min-height: 2.7em; }
+.guide-arrow { font-size: 44px; line-height: 1; color: #f2a65a; }
+.guide-prev .guide-arrow::before { content: '‹'; }
+.guide-next .guide-arrow::before { content: '›'; }
+.rtl-book .guide-prev .guide-arrow::before { content: '›'; }
+.rtl-book .guide-next .guide-arrow::before { content: '‹'; }
+.guide-card {
+  position: relative; width: min(340px, calc(100% - 32px)); text-align: center;
+  margin-bottom: calc(28px + var(--safe-bottom)); padding: 18px 20px;
+  background: var(--bg2); color: var(--fg); border-radius: 14px;
+  box-shadow: 0 16px 48px rgba(0,0,0,.5);
+}
+.guide-card h3 { margin: 0 0 8px; font-size: 18px; }
+.guide-card p { margin: 0 0 6px; font-size: 14.5px; line-height: 1.45; }
+.guide-card .btn { margin-top: 10px; min-width: 120px; }
+
 /* immersive mode: bars slide away */
 #reader-topbar, #seek-bar {
   transition: transform .25s ease, opacity .25s ease;

@@ -23,14 +23,20 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
 ## Reader features
 
 - **Tap zones**: tap left/right edge to turn pages, tap center for immersive
-  mode (bars slide away). Swipes and text selection stay with the engine.
-  Works inside the EPUB's cross-document content via screen-space hit zones.
+  mode (bars slide away). Works with imprecise fingers: slow presses, wobbly
+  taps and quick repeated taps each turn exactly one page. EPUB-type books also
+  turn by swiping, and pages slide (unless the device asks for reduced motion).
+- **Page-turning guide**: shown over the first book opened on a touch device;
+  reopen it from the Aa tab.
+- **Right-to-left books**: Hebrew/Arabic books advance to the left — taps,
+  swipes and ←/→ follow the book, even when the file declares no direction.
 - **Contents sheet**: table of contents (EPUB nav / PDF outline), current-chapter
   highlight, jump on tap.
 - **Settings in-reader**: text size (live reflow), theme (light/sepia/dark —
   applies to the whole shell + book, not just the page).
 - **Seek bar**: drag to any position; chapter/page label in the top bar.
-- **Keyboard**: ←/→/PageUp/PageDown/Space to turn, Esc to close (or dismiss the sheet).
+- **Keyboard**: ←/→/PageUp/PageDown/Space to turn, Esc to close (or dismiss the
+  guide or sheet).
 - **Mouse wheel**: scroll down/up to turn pages (one turn per gesture; reversed
   gestures are honored instantly). PDF zoomed in? The wheel pans instead.
 - **Full-text search** (EPUB/MOBI/FB2): search the whole book from the reader
@@ -135,7 +141,7 @@ users (the e2e suite stubs Google, so CI works without this):
 
 ## Testing
 
-End-to-end browser suite — **143 checks, nine journeys**:
+End-to-end browser suite — **177 checks, ten journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -169,6 +175,9 @@ End-to-end browser suite — **143 checks, nine journeys**:
 - *storage*: imports land in OPFS and survive a reload, legacy blob libraries
   migrate at launch and still open (including FB2, which needs its file name),
   deleting frees the file, and everything works when OPFS is unavailable
+- *turning* (Pixel 7 emulation): real touch gestures — slow, wobbly and quick
+  taps, flicks, paused and cancelled swipes — each turn exactly one page (or
+  none); the first-time guide; right-to-left books; reduced motion
 
 `node tests/check_i18n.mjs` (also run in CI) verifies that every language has
 the same keys and that every key used in the app exists.
