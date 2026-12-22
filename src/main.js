@@ -63,6 +63,34 @@ const SHEET_PANELS = {
 const HIGHLIGHT_COLOR = '#ffcf33'
 const QUOTE_COLOR = '#7bb661'
 const pageModeRow = document.getElementById('page-mode-row')
+const autoResumeToggle = document.getElementById('auto-resume-toggle')
+
+// ---------- auto-resume on launch (per-user setting) ----------
+const autoResume = () => localStorage.getItem('everyread-auto-resume') !== '0'
+autoResumeToggle.addEventListener('click', () => {
+  localStorage.setItem('everyread-auto-resume', autoResume() ? '0' : '1')
+  updateAutoResumeToggle()
+})
+function updateAutoResumeToggle() {
+  autoResumeToggle.textContent = autoResume() ? 'On' : 'Off'
+  autoResumeToggle.classList.toggle('active', autoResume())
+}
+
+/** Launch: open the most recently read unfinished book, like a native
+ *  reader app. Reaching the library stays one back-press away. */
+async function maybeAutoResume() {
+  if (!autoResume()) return
+  const books = await db.listBooks().catch(() => [])
+  let bestId = null, bestAt = 0
+  for (const b of books) {
+    const st = await db.getState(b.id).catch(() => null)
+    if (!st) continue
+    const f = st.fraction ?? 0
+    if (f <= 0 || f >= 0.98) continue // same rule as the continue banner
+    if ((st.updatedAt ?? 0) > bestAt) { bestAt = st.updatedAt ?? 0; bestId = b.id }
+  }
+  if (bestId) await openBook(bestId)
+}
 
 // ---------- page-number mode (per-user setting) ----------
 const PAGE_MODES = ['book', 'chapter', 'off']
@@ -1226,6 +1254,8 @@ db.requestPersistence()
 render()
 syncBtn.hidden = !isPremium() // premium preview: visible to all until licensing lands
 pickUpSharedFiles()
+updateAutoResumeToggle()
+maybeAutoResume().catch(e => console.error('everyread: auto-resume failed', e))
 // one-time: give pre-hash library records their content hashes so duplicate
 // detection covers books imported before this feature existed
 db.backfillHashes().catch(() => {})
