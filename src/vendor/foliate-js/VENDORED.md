@@ -28,6 +28,8 @@ The upstream README states the API is unstable and recommends vendoring/submodul
    - Travel is measured over the whole gesture: up to 12px settles back (a
      wobbly tap), 40px or more moves exactly one page. Upstream only looked at
      the last movement's velocity, so short or paused swipes were ignored.
+   - A tap that didn't move the page leaves the anchor alone, so hiding and
+     showing the bars (which resizes the page) always returns to the same text.
    - `snap()` holds the navigation lock until it settles; new `locked` getter
      lets the app queue taps instead of having them dropped.
    - `finishTurn()` completes a sliding turn at once, so the position is saved

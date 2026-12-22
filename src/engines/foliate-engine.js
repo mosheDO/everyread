@@ -7,10 +7,12 @@ import { Overlayer } from '../vendor/foliate-js/overlayer.js'
 import { FootnoteHandler } from '../vendor/foliate-js/footnotes.js'
 import { tf } from '../i18n.js'
 
+const DEFAULT_LINE_HEIGHT = 1.55
+
 /**
  * Open a book file in a container.
  * Returns an engine handle:
- *   { metadata, getTOC, prev, next, goLeft, goRight, isRTL, goTo, goToFraction, setTheme, adjustFont,
+ *   { metadata, getTOC, prev, next, goLeft, goRight, isRTL, goTo, goToFraction, setTheme, adjustFont, setTypography,
  *     search, selectMatch, clearSearch, addAnnotation, deleteAnnotation,
  *     getLocation, initTTS, getTTS, destroy, engineKind: 'foliate' }
  * Callbacks: onRelocate, onCenterTap, onKeydown (keys pressed in the book),
@@ -19,7 +21,7 @@ import { tf } from '../i18n.js'
  *   doc ready — main re-draws persisted annotations).
  */
 export async function createFoliateReader({
-  container, file, locator, theme, fontScale = 1, pageNumberMode = 'book',
+  container, file, locator, theme, fontScale = 1, font = null, lineHeight = null, pageNumberMode = 'book',
   onRelocate, onCenterTap, onSelection, onAnnotationClick, onOverlayReady,
   onFootnotePrepare, onFootnote, onKeydown,
 }) {
@@ -45,6 +47,7 @@ export async function createFoliateReader({
     r.setAttribute('gap', '7%')             // % — spacing around the page
     r.setAttribute('margin', '20px')       // px page margin (top/bottom rows)
     r.setAttribute('max-inline-size', '640px') // px — readable line length
+    r.setAttribute('max-block-size', '4000px') // px — fill the height of any screen
     r.setAttribute('max-column-count', '1')  // ONE page: big screens and phones alike
     // slide between pages, unless the reader asked for less motion
     r.toggleAttribute('animated', !matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -215,8 +218,49 @@ export async function createFoliateReader({
   })
   attachWheel(view.ownerDocument, view, true) // wheel on the view (blank spots)
 
+  // ---- theming + typography ----
+  let currentTheme = theme
+  let currentFontScale = fontScale
+  let currentFont = font             // { css, stack } | null: the book's own
+  let currentLineHeight = lineHeight // number | null: the book's own
+  // pre-paginated pages (CBZ, fixed-layout EPUBs) are pictures of a page
+  const canSetTypography = book.rendition.layout !== 'pre-paginated'
+  // the reader's explicit choices must win over the book's stylesheet
+  const typographyCSS = () => [
+    currentFont && `${currentFont.css}
+      body, body *:not(pre, code, kbd, samp, svg, math, :is(pre, code, kbd, samp, svg, math) *) {
+        font-family: ${currentFont.stack} !important }`,
+    currentLineHeight && `body, :is(p, li, dd, dt, blockquote, div, section, article, td, th,
+        figcaption, span, a, em, i, b, strong) { line-height: ${currentLineHeight} !important }`,
+  ].filter(Boolean).join('\n')
+  // content CSS shared by the reader and footnote popup views
+  const contentCSS = () => `:root { background: ${currentTheme.bg}; color: ${currentTheme.fg} }
+      html { background: ${currentTheme.bg}; color-scheme: ${currentTheme.bg === '#fbf7f0' ? 'light' : 'dark'} }
+      html, body { background: ${currentTheme.bg} }
+      html { font-size: ${Math.round(currentFontScale * 100)}% }
+      body { line-height: ${DEFAULT_LINE_HEIGHT}; font-kerning: normal; hanging-punctuation: allow-end }
+      p { text-align: justify; text-wrap: pretty; hyphens: auto }
+      ${typographyCSS()}`
+  const applyStyles = () => {
+    const css = contentCSS()
+    try { view.renderer?.setStyles?.(css) } catch { /* older API */ }
+  }
+  // text metrics changed: measure the pages again once the font is in use
+  // (the paginator returns to its anchor, so the reader's place is kept)
+  const restyle = async () => {
+    applyStyles()
+    sectionPages.clear()
+    if (!canSetTypography) return
+    const doc = view.renderer?.getContents?.()[0]?.doc
+    if (!doc?.body) return
+    void doc.body.offsetHeight // starts loading the fonts this text needs
+    await doc.fonts.ready
+    if (view.isConnected) view.renderer.render()
+  }
+
   await view.open(book)
   setAttrs()
+  applyStyles() // before the first render, so it is laid out only once
   // NOTE: init() must ALWAYS be called — with no lastLocation it falls through
   // to `next()`, which is what creates the internal view and triggers the
   // first render. Skipping it leaves the paginator idle (blank screen).
@@ -257,6 +301,7 @@ export async function createFoliateReader({
   let pnMode = pageNumberMode
   const sectionChars = new Map() // index -> measured text length
   const sectionPages = new Map() // index -> exact rendered pages (visited)
+  let pageSize = '' // the page size those counts were taken at
   let lastRelocate = null
 
   const estimatePages = (i, charsPerPage) =>
@@ -283,6 +328,8 @@ export async function createFoliateReader({
   const emitRelocate = d => {
     lastRelocate = d
     const r = view.renderer
+    const size = `${view.clientWidth}x${view.clientHeight}`
+    if (size !== pageSize) { sectionPages.clear(); pageSize = size }
     // remember exact rendered page counts of chapters we've visited
     if (r?.pages > 0 && d.section?.current != null)
       sectionPages.set(d.section.current, r.pages)
@@ -322,6 +369,11 @@ export async function createFoliateReader({
   }
 
   view.addEventListener('relocate', e => emitRelocate(e.detail))
+  // the opening position was reported before this listener existed: pass it on
+  // once the app holds the engine handle
+  setTimeout(() => {
+    if (!lastRelocate && view.isConnected && view.lastLocation) emitRelocate(view.lastLocation)
+  })
 
   // measure every section's text length once, in the background — the
   // book-wide estimate is calibrated from these. Re-emit afterwards so the
@@ -338,22 +390,6 @@ export async function createFoliateReader({
     }
     if (lastRelocate) emitRelocate(lastRelocate)
   })()
-
-  // ---- theming + font size ----
-  let currentTheme = theme
-  let currentFontScale = fontScale
-  // content CSS shared by the reader and footnote popup views
-  const contentCSS = () => `:root { background: ${currentTheme.bg}; color: ${currentTheme.fg} }
-      html { background: ${currentTheme.bg}; color-scheme: ${currentTheme.bg === '#fbf7f0' ? 'light' : 'dark'} }
-      html, body { background: ${currentTheme.bg} }
-      html { font-size: ${Math.round(currentFontScale * 100)}% }
-      body { line-height: 1.55; font-kerning: normal; hanging-punctuation: allow-end }
-      p { text-align: justify; text-wrap: pretty; hyphens: auto }`
-  const applyStyles = () => {
-    const css = contentCSS()
-    try { view.renderer?.setStyles?.(css) } catch { /* older API */ }
-  }
-  applyStyles()
 
   // ---- footnotes: noteref links open an inline popup instead of
   // navigating away from the page. The handler renders the footnote into
@@ -441,10 +477,18 @@ export async function createFoliateReader({
     setTheme: t => { currentTheme = t; applyStyles() },
     adjustFont: delta => {
       currentFontScale = Math.min(2.5, Math.max(0.6, currentFontScale + delta))
-      applyStyles()
+      restyle()
       return currentFontScale
     },
     fontScale: () => currentFontScale,
+    canSetTypography,
+    defaultLineHeight: DEFAULT_LINE_HEIGHT,
+    // font: { css, stack } from fonts.js; null for either = the book's own
+    setTypography: ({ font, lineHeight }) => {
+      currentFont = font
+      currentLineHeight = lineHeight
+      return restyle()
+    },
     destroy: () => { try { view.destroy?.() } catch {} view.remove() },
   }
 }

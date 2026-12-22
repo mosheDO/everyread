@@ -23,7 +23,8 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
 ## Reader features
 
 - **Tap zones**: tap left/right edge to turn pages, tap center for immersive
-  mode (bars slide away). Works with imprecise fingers: slow presses, wobbly
+  mode (bars slide away and the page fills the whole screen; line length stays
+  readable on wide displays). Works with imprecise fingers: slow presses, wobbly
   taps and quick repeated taps each turn exactly one page. EPUB-type books also
   turn by swiping, and pages slide (unless the device asks for reduced motion).
 - **Page-turning guide**: shown over the first book opened on a touch device;
@@ -32,8 +33,12 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   swipes and ←/→ follow the book, even when the file declares no direction.
 - **Contents sheet**: table of contents (EPUB nav / PDF outline), current-chapter
   highlight, jump on tap.
-- **Settings in-reader**: text size (live reflow), theme (light/sepia/dark —
+- **Settings in-reader**: text size, font and line spacing (live reflow,
+  remembered for all books), theme (light/sepia/dark —
   applies to the whole shell + book, not just the page).
+- **Fonts**: the book's own, or Frank Ruhl Libre, David Libre, Heebo, Literata,
+  Atkinson Hyperlegible and OpenDyslexic — bundled, so they work offline. The
+  last three have no Hebrew letters and borrow them from Frank Ruhl Libre or Heebo.
 - **Seek bar**: drag to any position; chapter/page label in the top bar.
 - **Keyboard**: ←/→/PageUp/PageDown/Space to turn, Esc to close (or dismiss the
   guide or sheet).
@@ -141,7 +146,7 @@ users (the e2e suite stubs Google, so CI works without this):
 
 ## Testing
 
-End-to-end browser suite — **177 checks, ten journeys**:
+End-to-end browser suite — **212 checks, eleven journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -178,6 +183,9 @@ End-to-end browser suite — **177 checks, ten journeys**:
 - *turning* (Pixel 7 emulation): real touch gestures — slow, wobbly and quick
   taps, flicks, paused and cancelled swipes — each turn exactly one page (or
   none); the first-time guide; right-to-left books; reduced motion
+- *typography*: every bundled font loads (Latin and Hebrew letters), line spacing
+  and size apply over the book's own styles and are remembered; hiding the bars
+  fills the screen in EPUB, PDF and TXT without losing the place
 
 `node tests/check_i18n.mjs` (also run in CI) verifies that every language has
 the same keys and that every key used in the app exists.
@@ -205,6 +213,7 @@ index.html
     │                            immersive mode, progress, keyboard nav
     ├── db.js                    IndexedDB (books/files/state) — on-device only
     ├── filestore.js             book files in OPFS
+    ├── fonts.js                 bundled reading fonts (Fontsource, OFL)
     ├── i18n.js, i18n/           UI strings per language + shell direction
     ├── library.js               library grid, import (click + drag&drop), delete
     ├── entitlement.js           license JWT verification (Web Crypto)  [Phase 3]
@@ -251,4 +260,5 @@ zero server storage cost.)
 ## License
 
 MIT — see [LICENSE](LICENSE). Engine licenses: foliate-js (MIT), pdf.js (Apache-2.0).
+Bundled fonts: SIL OFL 1.1, see [public/licenses/fonts.txt](public/licenses/fonts.txt).
 DjVu/CBR additions later will be GPL/AGPL — decide before shipping a closed product.

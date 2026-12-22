@@ -1,6 +1,12 @@
 // Engine for plain text / markdown files. Simple, honest reflowable scroll.
 
-export async function createTextReader({ container, file, fraction = 0, theme, onProgress, onCenterTap }) {
+const BASE_PX = 17             // keep in sync with .text-scroll in styles.css
+const DEFAULT_LINE_HEIGHT = 1.75
+
+export async function createTextReader({
+  container, file, fraction = 0, theme, fontScale = 1, font = null, lineHeight = null,
+  onProgress, onCenterTap,
+}) {
   const text = await file.text()
 
   const scroll = document.createElement('div')
@@ -10,6 +16,30 @@ export async function createTextReader({ container, file, fraction = 0, theme, o
   container.append(scroll)
   scroll.style.background = theme.bg
   scroll.style.color = theme.fg
+
+  const fontFaces = document.createElement('style')
+  container.append(fontFaces)
+  let currentScale = fontScale
+  const applyTypography = () => {
+    fontFaces.textContent = font?.css ?? ''
+    scroll.style.fontFamily = font?.stack ?? ''
+    scroll.style.lineHeight = lineHeight ?? ''
+    scroll.style.fontSize = `${BASE_PX * currentScale}px`
+  }
+  applyTypography()
+  // the text reflowed: return to the same relative place in it
+  const reflow = async change => {
+    const place = scroll.scrollTop / scroll.scrollHeight
+    const restore = () => {
+      textHeight = scroll.scrollHeight
+      scroll.scrollTop = place * textHeight
+    }
+    change()
+    restore() // measuring also starts loading the fonts this text needs
+    await document.fonts.ready
+    restore()
+    report()
+  }
 
   let reporting = false
   let currentFraction = fraction
@@ -43,12 +73,27 @@ export async function createTextReader({ container, file, fraction = 0, theme, o
     else onCenterTap?.()
   })
 
-  // restore position
+  // restore position (measured with the final font)
+  void scroll.offsetHeight
+  await document.fonts.ready
+  let width = scroll.clientWidth, textHeight = 0
   requestAnimationFrame(() => {
     const max = scroll.scrollHeight - scroll.clientHeight
     scroll.scrollTop = (max > 0 ? fraction : 1) * max
+    textHeight = scroll.scrollHeight
     report()
   })
+
+  // a height change (bars hidden or shown) leaves the top line where it is;
+  // a new width rewraps the text, so find the place again
+  const ro = new ResizeObserver(() => {
+    if (scroll.clientWidth !== width && textHeight)
+      scroll.scrollTop *= scroll.scrollHeight / textHeight
+    width = scroll.clientWidth
+    textHeight = scroll.scrollHeight
+    report()
+  })
+  ro.observe(scroll)
 
   return {
     engineKind: 'text',
@@ -65,10 +110,17 @@ export async function createTextReader({ container, file, fraction = 0, theme, o
     },
     setTheme: t => { scroll.style.background = t.bg; scroll.style.color = t.fg },
     adjustFont: delta => {
-      const px = Math.min(28, Math.max(12, parseFloat(getComputedStyle(scroll).fontSize) + delta * 8))
-      scroll.style.fontSize = `${px}px`
+      currentScale = Math.min(2.5, Math.max(0.6, currentScale + delta))
+      reflow(applyTypography)
+      return currentScale
     },
-    fontScale: () => parseFloat(getComputedStyle(scroll).fontSize) / 17,
-    destroy: () => scroll.remove(),
+    fontScale: () => currentScale,
+    canSetTypography: true,
+    defaultLineHeight: DEFAULT_LINE_HEIGHT,
+    setTypography: next => reflow(() => {
+      ({ font, lineHeight } = next)
+      applyTypography()
+    }),
+    destroy: () => { ro.disconnect(); fontFaces.remove(); scroll.remove() },
   }
 }
