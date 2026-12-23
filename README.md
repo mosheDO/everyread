@@ -104,9 +104,15 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   the book files plus a snapshot of positions, highlights, bookmarks and
   reading stats. Sign in on any other device and **Restore from Drive**
   rebuilds the library (content-hash dedupe means nothing ever duplicates).
+  While signed in, positions, highlights and bookmarks **sync by themselves**:
+  sent when you close a book or leave the app (new books too), fetched when you
+  come back to it. Google's sign-in lasts about an hour and is not kept between
+  launches; after that a “Tap to sync” button renews it. Books from another
+  device arrive with *Restore*.
   Removing a book while signed in asks whether to remove it from this device
   only (it stays in the backup) or from Drive too (its file goes to Drive's
-  trash). A device that still has the book uploads it again at its next backup.
+  trash). A device that still has the book uploads it again only when you tap
+  *Back up now* there.
   Client-only: the app talks straight to Drive (`drive.file` scope — it can
   only touch files it created); nothing is stored on any server of ours.
   Needs a Google OAuth client ID — see *Deploy & sync setup* below.
@@ -159,7 +165,12 @@ users (the e2e suite stubs Google, so CI works without this):
 
 ## Testing
 
-End-to-end browser suite — **276 checks, fourteen journeys**:
+The suite uses a fake Google. To check sync against the **real** Drive, run
+`npm run dev` with `VITE_GOOGLE_CLIENT_ID` set, open
+`http://localhost:5173/everyread/tests/drive_live.html` and sign in: it tries
+every operation in a temporary “Everyread test” folder.
+
+End-to-end browser suite — **313 checks, seventeen journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -180,6 +191,14 @@ End-to-end browser suite — **276 checks, fourteen journeys**:
   round-trip — back up the library, wipe the device, restore it with
   reading positions intact; removing a book from the device only or from
   Drive too, and what happens when Drive fails
+- *devices*: two devices share one Drive — the latest reading position wins
+  whichever device backs up last, highlights and bookmarks of both are kept,
+  and a deleted highlight stays deleted
+- *autosync*: reading on one device moves the other without backup or restore,
+  also in an open book; the one-tap button after a relaunch; removed books
+  don't come back by themselves
+- *signin*: no Drive permission, Google's script failing to load, and a sign-in
+  that expires in the middle of a backup
 - *intake*: an Android-style share POST is caught by the service worker,
   the book imports, and cache/URL are cleaned; a desktop file-handler
   launch (via a patched native launchQueue) imports its book too

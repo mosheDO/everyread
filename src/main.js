@@ -5,8 +5,8 @@ import './styles.css'
 import { registerSW } from 'virtual:pwa-register'
 import * as db from './db.js'
 import { initLibrary, render, importFiles, showAppToast } from './library.js'
-import { ensureToken, forgetToken, getUserEmail } from './drive.js'
-import { backupToDrive, restoreFromDrive, deleteFromDrive } from './sync.js'
+import { ensureToken, forgetToken, getUserEmail, hasToken, preloadGis } from './drive.js'
+import { backupToDrive, restoreFromDrive, pullFromDrive, deleteFromDrive } from './sync.js'
 import * as googleConfig from './config.js'
 import { handleBack } from './back.js'
 import { createWakeLock } from './wake-lock.js'
@@ -184,6 +184,8 @@ let closing = false
 let activeBook = null
 let activeBookId = null
 let pendingPatch = null
+let movedAt = 0 // when the open book was last read on, not just opened
+let jumping = false // going to another device's position: not reading either
 let saveTimer = null
 let sliderDragging = false
 let tocView = null // foliate TOC tree (has setCurrentHref)
@@ -260,8 +262,15 @@ async function openBook(id) {
 
   // progress writes are debounced while reading and flushed on close,
   // so the last position is never lost or delayed
+  // opening reports the saved position again: that isn't reading, and must not
+  // make this device's position look newer than another device's
+  movedAt = state?.movedAt ?? state?.updatedAt ?? 0
+  const placeOf = p => p.locator?.cfi ?? p.page ?? p.fraction
+  let place = null
   const persist = patch => {
-    pendingPatch = patch
+    if (activeBookId == null || place === null || jumping) place = placeOf(patch) // still opening
+    else if (placeOf(patch) !== place) { place = placeOf(patch); movedAt = Date.now() }
+    pendingPatch = { ...patch, movedAt }
     clearTimeout(saveTimer)
     saveTimer = setTimeout(async () => {
       if (activeBookId != null && pendingPatch) {
@@ -412,6 +421,7 @@ async function doCloseBook() {
   closing = true
   openSession++
   try { await closeBook() } finally { closing = false }
+  autoSync()
 }
 
 async function closeBook() {
@@ -422,7 +432,7 @@ async function closeBook() {
   } catch { /* close anyway */ }
   // flush accumulated reading time into the pending state patch before writing
   if (activeBookId != null && engine && readingTickFn) {
-    pendingPatch = { ...(pendingPatch ?? {}), readSeconds: readingTickFn() }
+    pendingPatch = { ...(pendingPatch ?? {}), readSeconds: readingTickFn(), movedAt }
   }
   clearInterval(readingInterval)
   readingTickFn = null
@@ -1240,12 +1250,14 @@ const syncLastEl = document.getElementById('sync-last')
 
 syncBtn.addEventListener('click', () => {
   syncModal.hidden = false
+  preloadGis()
   syncBack()
   refreshSyncUI()
 })
 function closeSyncModal() {
   syncModal.hidden = true
   syncBack()
+  refreshSyncPill() // "Back up now" may have renewed the sign-in
 }
 syncCloseBtn.addEventListener('click', closeSyncModal)
 syncModal.addEventListener('click', e => { if (e.target === syncModal) closeSyncModal() })
@@ -1268,10 +1280,11 @@ function refreshSyncUI() {
 syncSigninBtn.addEventListener('click', async () => {
   syncStatusEl.textContent = t('signing_in')
   try {
-    const token = await ensureToken()
-    const email = await getUserEmail(token)
+    await ensureToken()
+    const email = await getUserEmail()
     localStorage.setItem('everyread-drive-email', email ?? t('signed_in'))
     refreshSyncUI()
+    refreshSyncPill()
   } catch (e) {
     syncStatusEl.textContent = tf('sign_in_failed', e?.message ?? e)
   }
@@ -1281,12 +1294,14 @@ syncSignoutBtn.addEventListener('click', () => {
   localStorage.removeItem('everyread-drive-email')
   forgetToken()
   refreshSyncUI()
+  refreshSyncPill()
 })
 
 syncBackupBtn.addEventListener('click', async () => {
   try {
     syncStatusEl.textContent = t('backing_up')
-    const n = await backupToDrive(await ensureToken(), {
+    await ensureToken() // right after the tap, so Google may open its window
+    const n = await backupToDrive({
       onProgress: p => { syncStatusEl.textContent =
         tf('backing_up_n', p.done, p.total, p.label) },
     })
@@ -1300,7 +1315,8 @@ syncBackupBtn.addEventListener('click', async () => {
 syncRestoreBtn.addEventListener('click', async () => {
   try {
     syncStatusEl.textContent = t('reading_backup')
-    const n = await restoreFromDrive(await ensureToken(), {
+    await ensureToken()
+    const n = await restoreFromDrive({
       onProgress: p => { syncStatusEl.textContent =
         tf('downloading_n', p.done, p.total, p.label) },
     })
@@ -1316,6 +1332,91 @@ function refreshLastSync() {
   const last = localStorage.getItem('everyread-last-sync')
   syncLastEl.textContent = last ? tf('last_sync', fmtDateTime(+last)) : ''
 }
+
+// ---------- automatic sync ----------
+// While signed in: send on closing a book or leaving the app, fetch on coming
+// back to it. A Google sign-in lasts an hour and only a tap may open its window,
+// so without a valid one a "Tap to sync" button is offered instead.
+const syncPill = document.getElementById('sync-pill')
+const syncPillGo = document.getElementById('sync-pill-go')
+const PILL_IN_BOOK_MS = 8000 // then it stops covering the page
+let syncing = false, syncAgain = false
+let pillDismissed = false, pillTimer = null
+
+const driveSignedIn = () => isPremium() && googleConfig.isGoogleConfigured()
+  && !!localStorage.getItem('everyread-drive-email')
+
+function refreshSyncPill() {
+  clearTimeout(pillTimer)
+  syncPill.hidden = !driveSignedIn() || hasToken() || pillDismissed
+  if (syncPill.hidden) return
+  preloadGis()
+  if (!readerView.hidden) pillTimer = setTimeout(() => { syncPill.hidden = true }, PILL_IN_BOOK_MS)
+}
+
+/** Another device read on in the open book: go there, unless this one did. */
+async function followOpenBook(id, st) {
+  await writeStateNow()
+  const at = st.updatedAt ?? 0
+  if (activeBookId !== id || !engine || at <= movedAt) return
+  jumping = true
+  try {
+    movedAt = at
+    if (st.locator?.cfi) await engine.goTo(st.locator.cfi)
+    else if (st.page != null) await engine.goTo(st.page)
+    else await engine.goToFraction(st.fraction ?? 0)
+    await new Promise(r => setTimeout(r, 300)) // its position report
+  } finally { jumping = false }
+  showAppToast(t('synced_position'))
+}
+
+async function syncNow({ pull }) {
+  if (pull) {
+    const openId = activeBookId
+    await pullFromDrive({ openId, onOpenBook: st => followOpenBook(openId, st) })
+  }
+  await writeStateNow()
+  await backupToDrive({ auto: true })
+  localStorage.setItem('everyread-last-sync', String(Date.now()))
+  if (!libraryView.hidden) await render()
+  if (!syncModal.hidden) refreshLastSync()
+}
+
+/** Sync without being asked: quietly, and never opening a window. */
+async function autoSync({ pull = true } = {}) {
+  if (!driveSignedIn()) return
+  if (!hasToken()) return refreshSyncPill()
+  if (syncing) { syncAgain = true; return }
+  syncing = true
+  try { await syncNow({ pull }) }
+  catch (e) {
+    console.warn('everyread: automatic sync failed, will retry', e)
+    refreshSyncPill() // Google may have ended the sign-in
+  } finally { syncing = false }
+  if (syncAgain) { syncAgain = false; autoSync() }
+}
+
+syncPillGo.addEventListener('click', async () => {
+  if (syncing) return
+  syncing = true
+  clearTimeout(pillTimer)
+  syncPillGo.textContent = t('syncing')
+  try {
+    await ensureToken({ spare: true })
+    await syncNow({ pull: true })
+    showAppToast(t('synced'))
+  } catch (e) {
+    showAppToast(tf('sync_failed', e?.message ?? e))
+  } finally {
+    syncing = syncAgain = false
+    syncPillGo.textContent = t('tap_to_sync')
+    refreshSyncPill()
+  }
+})
+document.getElementById('sync-pill-close').addEventListener('click', () => {
+  pillDismissed = true // until the next launch
+  refreshSyncPill()
+})
 
 // ---------- removing a book (this device, or Drive as well) ----------
 const removeModal = document.getElementById('remove-modal')
@@ -1338,6 +1439,7 @@ async function askRemoveBook(id) {
   removeStatus.textContent = ''
   removeLocalBtn.disabled = removeBothBtn.disabled = false
   removeModal.hidden = false
+  preloadGis()
   syncBack()
 }
 function closeRemoveModal() {
@@ -1364,7 +1466,8 @@ removeBothBtn.addEventListener('click', async () => {
   removeLocalBtn.disabled = removeBothBtn.disabled = true
   removeStatus.textContent = t('removing_from_drive')
   try {
-    await deleteFromDrive(await ensureToken(), book.sha256)
+    await ensureToken()
+    await deleteFromDrive(book.sha256)
     await removeLocally(book.id)
   } catch (e) {
     showAppToast(tf('remove_drive_failed', e?.message ?? e))
@@ -1493,7 +1596,7 @@ async function writeStateNow() {
   clearTimeout(saveTimer)
   if (activeBookId == null || !engine) return
   if (readingTickFn) {
-    pendingPatch = { ...(pendingPatch ?? {}), readSeconds: readingTickFn() }
+    pendingPatch = { ...(pendingPatch ?? {}), readSeconds: readingTickFn(), movedAt }
   }
   if (!pendingPatch) return
   const patch = pendingPatch
@@ -1501,8 +1604,10 @@ async function writeStateNow() {
   try { await db.saveState(activeBookId, patch) }
   catch (e) { console.error('everyread: failed to flush reading state', e) }
 }
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') flushStateNow()
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible') return autoSync()
+  await flushStateNow()
+  autoSync({ pull: false }) // the app may be frozen any moment: only send
 })
 window.addEventListener('pagehide', flushStateNow)
 
@@ -1537,6 +1642,7 @@ pickUpSharedFiles()
 // blobs to OPFS, then hash pre-hash records so duplicate detection covers them.
 maybeAutoResume()
   .catch(e => console.error('everyread: auto-resume failed', e))
+  .then(() => refreshSyncPill())
   .then(() => db.migrateFilesToOpfs())
   .catch(e => console.error('everyread: moving books to OPFS failed', e))
   .then(() => db.backfillHashes())

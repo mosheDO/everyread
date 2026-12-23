@@ -203,15 +203,24 @@ export async function deleteBook(id) {
   await clearBookmarks(id).catch(() => {})
 }
 
-/** Reading state per book: { bookId, fraction, locator, updatedAt } */
+/** Reading state per book: { bookId, fraction, locator, updatedAt, movedAt,
+ *  syncedMarks }. `updatedAt`: last opened; `movedAt`: when the position last
+ *  changed, which is what sync compares; `syncedMarks`: see sync.js. */
 export async function getState(id) {
   return (await tx('state', 'readonly', s => s.get(id))) ?? null
 }
 
+/** Change part of a book's state, in one transaction: sync and the reader may
+ *  write at the same time. `patch` may be a function of the current state. */
 export async function saveState(bookId, patch) {
-  const prev = (await getState(bookId)) || { bookId }
-  return tx('state', 'readwrite', s =>
-    s.put({ ...prev, ...patch, bookId, updatedAt: Date.now() }))
+  return tx('state', 'readwrite', s => {
+    const req = s.get(bookId)
+    req.onsuccess = () => {
+      const prev = req.result ?? {}
+      const next = typeof patch === 'function' ? patch(prev) : patch
+      s.put({ ...prev, ...next, bookId, updatedAt: next.updatedAt ?? Date.now() })
+    }
+  })
 }
 
 /** Ask the browser to keep our data (prevents storage eviction, esp. iOS). */

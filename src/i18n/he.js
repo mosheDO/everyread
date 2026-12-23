@@ -118,6 +118,12 @@ export default {
     restored: n => `${n === 1 ? 'שוחזר' : 'שוחזרו'} ${books(n)} ✓`,
     restore_failed: msg => `השחזור נכשל: ${msg}`,
     last_sync: when => `סנכרון אחרון: ${when}`,
+    sync_auto_note: 'מיקום הקריאה, ההדגשות והסימניות מסתנכרנים מעצמם כשסוגרים ספר או יוצאים מהאפליקציה. כשתוקף ההתחברות ל־Google פג, הקישו על „הקישו לסנכרון”. כדי לקבל ספרים ממכשיר אחר, השתמשו בשחזור.',
+    tap_to_sync: 'הקישו לסנכרון',
+    syncing: 'מסנכרן…',
+    synced: 'סונכרן ✓',
+    synced_position: 'עברנו למקום שבו עצרתם במכשיר השני',
+    sync_failed: msg => `הסנכרון נכשל: ${msg}`,
     remove_title: 'הסרת ספר',
     remove_explain: 'אם הספר גובה, הסרה מהמכשיר הזה בלבד משאירה את העותק ב־Drive ואפשר לשחזר אותו בהמשך. עותק שמוסר מ־Drive נשאר באשפה של Drive למשך 30 יום.',
     remove_local: 'רק מהמכשיר הזה',
@@ -131,6 +137,8 @@ export default {
     err_backup_format: 'פורמט הגיבוי אינו נתמך',
     err_google_load: 'טעינת ההתחברות של Google נכשלה',
     err_google_popup: 'החלון של Google נסגר או נחסם',
+    err_google_scope: 'נדרשת הרשאה ל־Drive. יש להתחבר שוב ולסמן את התיבה של Google Drive',
+    err_google_expired: 'ההתחברות ל־Google פגה. נסו שוב כדי להמשיך מאותה נקודה',
     err_google_config: 'ההתחברות עם Google אינה מוגדרת',
 
     // app updates

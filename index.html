@@ -217,6 +217,7 @@
         </div>
         <div id="sync-signed-in" hidden>
           <p id="sync-email" class="sync-email"></p>
+          <p class="sync-sub" data-i18n="sync_auto_note">Your reading position, highlights and bookmarks sync by themselves when you close a book or leave the app. When Google’s sign-in runs out, tap “Tap to sync”. To get books from another device, use Restore.</p>
           <div class="sync-actions">
             <button id="sync-backup" class="btn primary" data-i18n="back_up_now">Back up now</button>
             <button id="sync-restore" class="btn" data-i18n="restore_from_drive">Restore from Drive</button>
@@ -247,6 +248,11 @@
     <div id="update-toast" hidden>
       <span data-i18n="update_ready">New version ready</span>
       <button id="update-reload" class="btn small primary" data-i18n="reload">Reload</button>
+    </div>
+    <!-- signed in to Drive, but Google needs a tap before syncing -->
+    <div id="sync-pill" hidden>
+      <button id="sync-pill-go" class="btn small primary" data-i18n="tap_to_sync">Tap to sync</button>
+      <button id="sync-pill-close" class="btn icon small" title="Close" data-i18n-title="close">×</button>
     </div>
     <!-- import notices: duplicates skipped -->
     <div id="dup-toast" hidden><span></span></div>

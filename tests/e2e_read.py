@@ -780,7 +780,8 @@ GIS_STUB_JS = """
 window.google = { accounts: { oauth2: { initTokenClient(opts) {
   return { requestAccessToken() { setTimeout(() => window.__popupClosed
     ? opts.error_callback({ type: 'popup_closed' })
-    : opts.callback({ access_token: 'TEST-TOKEN', expires_in: 3599 }), 10) } }
+    : opts.callback({ access_token: window.__token ?? 'TEST-TOKEN', expires_in: 3599,
+        scope: window.__scope ?? opts.scope }), 10) } }
 } } } };
 """
 
@@ -789,6 +790,9 @@ class FakeDrive:
     def __init__(self):
         self.files, self.next_id = {}, 100
         self.trash, self.broken = [], False
+        self.token = 'TEST-TOKEN'
+        self.renew_after = None # after that many requests only `next_token` is accepted
+        self.next_token = 'TOKEN-2'
     def create(self, name, parent=None, is_folder=False, content=b'', mime=''):
         fid, self.next_id = str(self.next_id), self.next_id + 1
         self.files[fid] = {'name': name, 'parent': parent, 'is_folder': is_folder,
@@ -802,7 +806,11 @@ def _drive_route(route, fake):
     u = urlparse(req.url)
     q = parse_qs(u.query).get('q', [''])[0]
     path = u.path
-    if req.headers.get('authorization') != 'Bearer TEST-TOKEN':
+    if fake.renew_after is not None:
+        fake.renew_after -= 1
+        if fake.renew_after < 0:
+            fake.token, fake.renew_after = fake.next_token, None
+    if req.headers.get('authorization') != f'Bearer {fake.token}':
         return route.fulfill(status=401, content_type='application/json',
                              body='{"error": {"message": "no credentials"}}')
     if fake.broken:
@@ -1031,6 +1039,320 @@ def sync(p):
 
     browser.close()
     print(f'SYNC: {len(PASS) - pass_before} checks passed')
+
+def _drive_device(browser, fake, gis=None):
+    """A device of its own (separate storage) on a shared fake Drive."""
+    ctx = browser.new_context()
+    ctx.route('**/accounts.google.com/gsi/client', gis or (lambda r: r.fulfill(
+        status=200, content_type='application/javascript', body=GIS_STUB_JS)))
+    ctx.route('https://www.googleapis.com/**', lambda r: _drive_route(r, fake))
+    page = ctx.new_page()
+    page.goto(BASE, wait_until='networkidle')
+    page.evaluate("() => localStorage.setItem('everyread-google-client-id', 'test-client-id')")
+    return page
+
+def _sync_do(page, button, done):
+    page.click('#sync-btn')
+    if visible(page, '#sync-signin'):
+        page.click('#sync-signin')
+        page.wait_for_selector('#sync-signed-in:not([hidden])')
+    page.click(button)
+    page.wait_for_function(
+        "t => document.querySelector('#sync-status').textContent.includes(t)", arg=done, timeout=30000)
+    page.click('#sync-close')
+
+def _drive_snapshot(fake):
+    import json as _json
+    return _json.loads(next(f for f in fake.files.values() if f['name'] == 'library.json')['content'])
+
+IDB = """
+([op, format, store, rec]) => new Promise((resolve, reject) => {
+  const open = indexedDB.open('everyread')
+  open.onsuccess = () => {
+    const t = open.result.transaction(['books', store], 'readwrite')
+    let out = null
+    t.objectStore('books').getAll().onsuccess = e => {
+      const { id } = e.target.result.find(b => b.format === format)
+      const s = t.objectStore(store)
+      if (op === 'state') s.get(id).onsuccess = x => { out = x.target.result ?? null }
+      if (op === 'add') s.put({ id: crypto.randomUUID(), bookId: id, createdAt: Date.now(), ...rec })
+      if (op === 'marks' || op === 'remove') s.index('bookId').getAll(id).onsuccess = x => {
+        out = x.target.result
+        if (op === 'remove') for (const m of out) if (m.cfi === rec) s.delete(m.id)
+      }
+    }
+    t.oncomplete = () => { open.result.close(); resolve(out) }
+    t.onerror = () => reject(t.error)
+  }
+})"""
+
+def devices(p):
+    """Two devices with the same books share one Drive."""
+    print('\n[devices] two devices, one Drive')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    fake = FakeDrive()
+    a, b = _drive_device(browser, fake), _drive_device(browser, fake)
+    fraction = lambda page: page.evaluate(IDB, ['state', 'epub', 'state', None])['fraction']
+    mark = lambda page, cfi: page.evaluate(IDB, ['add', 'pdf', 'annotations',
+        {'cfi': cfi, 'kind': 'highlight', 'text': cfi, 'note': '', 'color': '#ffcf33'}])
+    highlights = lambda: sorted(x['cfi'] for x in _drive_snapshot(fake)['annotations'])
+    def drive_fraction():
+        snap = _drive_snapshot(fake)
+        sha = next(x['sha256'] for x in snap['books'] if x['format'] == 'epub')
+        return snap['states'][sha]['fraction']
+    def close(page):
+        page.keyboard.press('Escape')
+        page.wait_for_selector('#library-view:not([hidden])')
+    def read(page, turns):
+        page.locator('.book-card').filter(has_text='Everyread').first.click()
+        page.wait_for_selector('#reader-view[data-ready]', timeout=10000)
+        for _ in range(turns):
+            page.keyboard.press('ArrowRight')
+            page.wait_for_timeout(700)
+        close(page)
+
+    for i, f in enumerate((EPUB, PDF)):
+        a.set_input_files('#file-input', f)
+        a.wait_for_function('n => document.querySelectorAll(".book-card").length > n', arg=i)
+    # opening a book is not reading it, turning a page is
+    moved = lambda: a.evaluate(IDB, ['state', 'pdf', 'state', None])['movedAt']
+    def read_pdf(key=None):
+        a.locator('.book-card').filter(has_text='test-doc').first.click()
+        a.wait_for_selector('#reader-view[data-ready]', timeout=10000)
+        a.wait_for_timeout(700)
+        if key:
+            a.keyboard.press(key)
+            a.wait_for_timeout(700)
+        close(a)
+    read_pdf('ArrowRight')
+    at = moved()
+    read_pdf()
+    ok('opening a PDF is not reading it', moved() == at > 0)
+    read_pdf('ArrowLeft')
+    ok('turning its page is', moved() > at)
+
+    read(a, 1)
+    mark(a, 'from-A')
+    for n in (1, 2):
+        a.evaluate(IDB, ['add', 'pdf', 'bookmarks', {'cfi': None, 'page': n, 'fraction': 0, 'label': str(n)}])
+    _sync_do(a, '#sync-backup', 'Backed up 2 books')
+    _sync_do(b, '#sync-restore', 'Restored 2 books')
+    ok('the second device gets the position', fraction(b) == fraction(a) > 0, f'{fraction(b):.3f}')
+    ok('every PDF bookmark is restored', len(b.evaluate(IDB, ['marks', 'pdf', 'bookmarks', None])) == 2)
+
+    # A reads on; B is only launched (it reopens the book) at the old page
+    read(a, 2)
+    ahead = fraction(a)
+    ok('the first device is ahead', ahead > fraction(b), f'{fraction(b):.3f} -> {ahead:.3f}')
+    _sync_do(a, '#sync-backup', 'Backed up 2 books')
+    b.reload(wait_until='networkidle')
+    b.wait_for_selector('#reader-view[data-ready]', timeout=10000)
+    b.wait_for_timeout(1500)
+    close(b)
+    _sync_do(b, '#sync-backup', 'Backed up 2 books')
+    ok('a launch without reading does not replace the newer position in Drive', drive_fraction() == ahead,
+       f'{drive_fraction():.3f}')
+    _sync_do(b, '#sync-restore', 'Restored 0 books')
+    ok('and the newer position is restored over it', fraction(b) == ahead, f'{fraction(b):.3f}')
+
+    # the other way round: B reads on, A backs up its old position
+    read(b, 1)
+    newest = fraction(b)
+    ok('now the second device is ahead', newest > ahead)
+    _sync_do(b, '#sync-backup', 'Backed up 2 books')
+    _sync_do(a, '#sync-backup', 'Backed up 2 books')
+    ok('a stale device does not move Drive back', drive_fraction() == newest, f'{drive_fraction():.3f}')
+    _sync_do(a, '#sync-restore', 'Restored 0 books')
+    ok('and catches up on restore', fraction(a) == newest)
+
+    # highlights made on both; one deleted on A while B still has it
+    mark(b, 'from-B')
+    _sync_do(b, '#sync-backup', 'Backed up 2 books')
+    mark(a, 'from-A-2')
+    _sync_do(a, '#sync-backup', 'Backed up 2 books')
+    ok('highlights of both devices are kept', highlights() == ['from-A', 'from-A-2', 'from-B'], str(highlights()))
+    _sync_do(a, '#sync-backup', 'Backed up 2 books')
+    ok('also after another backup', highlights() == ['from-A', 'from-A-2', 'from-B'], str(highlights()))
+    a.evaluate(IDB, ['remove', 'pdf', 'annotations', 'from-A'])
+    _sync_do(a, '#sync-backup', 'Backed up 2 books')
+    ok('a deleted highlight leaves Drive', highlights() == ['from-A-2', 'from-B'], str(highlights()))
+    for _ in range(2):
+        _sync_do(b, '#sync-backup', 'Backed up 2 books')
+    ok('and the other device does not bring it back', highlights() == ['from-A-2', 'from-B'], str(highlights()))
+    # restoring must not make a highlight that was never uploaded look deleted
+    mark(b, 'from-B-2')
+    _sync_do(b, '#sync-restore', 'Restored 0 books')
+    _sync_do(b, '#sync-backup', 'Backed up 2 books')
+    ok('a new highlight survives restore, then backup', highlights() == ['from-A-2', 'from-B', 'from-B-2'],
+       str(highlights()))
+    browser.close()
+    print(f'DEVICES: {len(PASS) - pass_before} checks passed')
+
+def autosync(p):
+    """Reading on one device moves the other one, without backup or restore."""
+    print('\n[autosync] sync without being asked')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    fake = FakeDrive()
+    a, b = _drive_device(browser, fake), _drive_device(browser, fake)
+    errors = []
+    for page in (a, b):
+        page.on('pageerror', lambda e: errors.append(str(e)))
+    state = lambda page, fmt='epub': page.evaluate(IDB, ['state', fmt, 'state', None]) or {}
+    def drive_fraction():
+        snap = _drive_snapshot(fake)
+        sha = next(x['sha256'] for x in snap['books'] if x['format'] == 'epub')
+        return snap['states'].get(sha, {}).get('fraction')
+    def until(cond, what, page=a):
+        for _ in range(60):
+            if cond():
+                return ok(what, True)
+            page.wait_for_timeout(100)
+        ok(what, False)
+    def open_book(page):
+        page.locator('.book-card').filter(has_text='Everyread').first.click()
+        page.wait_for_selector('#reader-view[data-ready]', timeout=10000)
+        page.wait_for_timeout(500)
+    def turn(page, n):
+        for _ in range(n):
+            page.keyboard.press('ArrowRight')
+            page.wait_for_timeout(700)
+    def close(page):
+        page.keyboard.press('Escape')
+        page.wait_for_selector('#library-view:not([hidden])')
+    def app(page, visibility):
+        page.evaluate("""v => {
+            Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => v })
+            document.dispatchEvent(new Event('visibilitychange')) }""", visibility)
+    shown = lambda page: page.evaluate(FRACTION)
+
+    for i, f in enumerate((EPUB, PDF)):
+        a.set_input_files('#file-input', f)
+        a.wait_for_function('n => document.querySelectorAll(".book-card").length > n', arg=i)
+    ok('signed out: no sync button', not visible(a, '#sync-pill'))
+    _sync_do(a, '#sync-backup', 'Backed up 2 books')
+    _sync_do(b, '#sync-restore', 'Restored 2 books')
+    ok('with a fresh sign-in nothing needs a tap', not visible(a, '#sync-pill') and not visible(b, '#sync-pill'))
+
+    # A reads and closes the book; B is only looked at again
+    open_book(a)
+    turn(a, 1)
+    close(a)
+    until(lambda: drive_fraction() == state(a)['fraction'] > 0, 'closing a book sends its position')
+    app(b, 'hidden')
+    app(b, 'visible')
+    until(lambda: state(b).get('fraction') == state(a)['fraction'], 'coming back to the app fetches it', b)
+
+    # both have the book open: B follows when it is looked at
+    open_book(b)
+    before = shown(b)
+    app(b, 'hidden')
+    open_book(a)
+    turn(a, 2)
+    app(a, 'hidden')
+    until(lambda: drive_fraction() == state(a)['fraction'] > before, 'leaving the app sends it, book still open')
+    app(b, 'visible')
+    until(lambda: abs(shown(b) - shown(a)) < 1e-6, 'an open book goes to the newer position', b)
+    b.wait_for_timeout(800)
+    ok('which does not count as reading here', state(b)['movedAt'] == state(a)['movedAt'])
+    turn(b, 1)
+    ahead = shown(b)
+    ok('reading on from there does', ahead > shown(a) and state(b)['movedAt'] > state(a)['movedAt'])
+    app(a, 'visible')
+    a.wait_for_timeout(1500)
+    app(b, 'hidden')
+    until(lambda: drive_fraction() == ahead, 'and is sent', b)
+    app(b, 'visible')
+    b.wait_for_timeout(1500)
+    ok('an older position never moves the open book', shown(b) == ahead)
+    close(b)
+    close(a)
+
+    # relaunch: the sign-in is gone, one tap brings it back
+    a.reload(wait_until='networkidle')
+    a.wait_for_selector('#reader-view[data-ready]')
+    a.wait_for_selector('#sync-pill:not([hidden])')
+    ok('after a relaunch a tap is offered, also inside the book', True)
+    a.click('#sync-pill-go')
+    a.wait_for_selector('#sync-pill', state='hidden')
+    until(lambda: abs(shown(a) - ahead) < 1e-6, 'the tap syncs and the open book follows')
+    close(a)
+
+    # removed books don't come back by themselves
+    a.wait_for_timeout(1000)
+    def remove(page, button):
+        card = page.locator('.book-card').filter(has_text='test-doc').first
+        card.hover()
+        card.locator('.card-delete').click()
+        page.click(button)
+        page.wait_for_function('() => document.querySelectorAll(".book-card").length === 1')
+    remove(a, '#remove-both')
+    app(b, 'visible')
+    b.wait_for_timeout(1500)
+    pdfs = lambda: [f['name'] for f in fake.files.values() if f['name'].endswith('.pdf')]
+    ok('a book removed from Drive is not uploaded again by the other device',
+       pdfs() == [] and len(_drive_snapshot(fake)['books']) == 1)
+    _sync_do(b, '#sync-backup', 'Backed up 2 books')
+    app(a, 'visible')
+    a.wait_for_timeout(1500)
+    ok('a book removed from a device is not added again', a.locator('.book-card').count() == 1)
+
+    a.click('#sync-btn')
+    a.click('#sync-signout')
+    a.click('#sync-close')
+    ok('signing out ends it', not visible(a, '#sync-pill'))
+    ok('no page errors', errors == [], str(errors[:1]))
+    browser.close()
+    print(f'AUTOSYNC: {len(PASS) - pass_before} checks passed')
+
+def signin(p):
+    """Google sign-in problems: no Drive permission, script failure, expiry."""
+    print('\n[signin] Google sign-in problems')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    fake = FakeDrive()
+    net = {'down': True}
+    page = _drive_device(browser, fake, lambda r: r.abort() if net['down'] else r.fulfill(
+        status=200, content_type='application/javascript', body=GIS_STUB_JS))
+    status = lambda text: page.wait_for_function(
+        "t => document.querySelector('#sync-status').textContent.includes(t)", arg=text, timeout=8000)
+    for i, f in enumerate((EPUB, PDF)):
+        page.set_input_files('#file-input', f)
+        page.wait_for_function('n => document.querySelectorAll(".book-card").length > n', arg=i)
+    page.click('#sync-btn')
+    page.click('#sync-signin')
+    status('Failed to load Google sign-in')
+    net['down'] = False
+    page.evaluate("() => { window.__scope = 'email profile' }")
+    page.click('#sync-signin')
+    status('Drive permission')
+    ok('sign-in recovers after its script failed to load', True)
+    ok('without the Drive permission nobody is signed in', visible(page, '#sync-signed-out')
+       and page.evaluate("() => localStorage.getItem('everyread-drive-email')") is None)
+    page.evaluate('() => { delete window.__scope }')
+    page.click('#sync-signin')
+    page.wait_for_selector('#sync-signed-in:not([hidden])')
+    ok('granting it signs in', True)
+
+    # the token stops working in the middle, and Google can't open its window
+    fake.renew_after = 5
+    page.evaluate("() => { window.__token = 'TOKEN-2'; window.__popupClosed = true }")
+    page.click('#sync-backup')
+    status('expired')
+    ok('an expired sign-in is explained', True)
+    page.evaluate('() => { window.__popupClosed = false }')
+    page.click('#sync-backup')
+    status('Backed up 2 books')
+    books = [f['name'] for f in fake.files.values() if f['name'].endswith(('.epub', '.pdf'))]
+    ok('the next backup continues, nothing twice', len(books) == 2, str(books))
+
+    # and when Google can renew it, the backup just goes on
+    fake.next_token, fake.renew_after = 'TOKEN-3', 3
+    page.evaluate("() => { window.__token = 'TOKEN-3' }")
+    page.click('#sync-backup')
+    page.wait_for_function("() => /Backing up/.test(document.querySelector('#sync-status').textContent)")
+    status('Backed up 2 books')
+    ok('a renewed token finishes the same backup', fake.token == 'TOKEN-3')
+    browser.close()
+    print(f'SIGNIN: {len(PASS) - pass_before} checks passed')
 
 # ---------------------------------------------------------------- run 6: intake
 def intake(p):
@@ -2170,7 +2492,7 @@ def awake(p):
 
 def main():
     global pass_before
-    journeys = [desktop, mobile, upgrade, duplicates, sync, intake, resume,
+    journeys = [desktop, mobile, upgrade, duplicates, sync, devices, autosync, signin, intake, resume,
                 language, storage, turning, typography, pages, back, awake]
     wanted = sys.argv[2:]
     unknown = set(wanted) - {j.__name__ for j in journeys}

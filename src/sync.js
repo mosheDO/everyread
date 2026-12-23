@@ -16,6 +16,35 @@ const FOLDER = 'Everyread'
 const BOOKS_DIR = 'books'
 const LIBRARY_FILE = 'library.json'
 
+// A highlight or bookmark that is on one side only is either new there or
+// deleted on the other. The book's state row tells which: `syncedMarks` lists
+// the ones this device had when it last synced, by content (ids are local).
+const annotationKey = a => `a:${a.kind}:${a.cfi}`
+const bookmarkKey = b => b.cfi != null ? `b:${b.cfi}`
+  : b.page != null ? `b:p${b.page}` : `b:f${b.fraction}`
+
+/** One book's marks from both sides: new ones stay, deleted ones go. */
+function mergeMarks(local, remote, base, keyOf) {
+  const here = new Set(local.map(keyOf)), there = new Set(remote.map(keyOf))
+  return [...local.filter(m => there.has(keyOf(m)) || !base.has(keyOf(m))),
+    ...remote.filter(m => !here.has(keyOf(m)) && !base.has(keyOf(m)))]
+}
+
+/** The later position; reading time never goes back. */
+const mergeState = (local, remote) => {
+  if (!local || !remote) return local ?? remote
+  return { ...((remote.updatedAt ?? 0) > (local.updatedAt ?? 0) ? remote : local),
+    readSeconds: Math.max(local.readSeconds ?? 0, remote.readSeconds ?? 0) }
+}
+
+/** Remember which marks are known to both sides, without touching the rest. */
+const saveSyncedMarks = (id, marks) => db.saveState(id,
+  prev => ({ syncedMarks: [...marks], updatedAt: prev.updatedAt ?? 0 }))
+
+/** One sync at a time, in all tabs: each one reads the backup, merges and
+ *  writes it back. */
+const exclusive = fn => navigator.locks ? navigator.locks.request('everyread-sync', fn) : fn()
+
 /** Snapshot v1 (see header). Books carry a local `id` for the upload loop;
  *  it's ignored on restore (ids differ per device). */
 async function snapshotLocal() {
@@ -30,7 +59,7 @@ async function snapshotLocal() {
     if (st) snap.states[b.sha256] = {
       fraction: st.fraction ?? 0, locator: st.locator ?? null,
       page: st.page ?? null, readSeconds: st.readSeconds ?? 0,
-      updatedAt: st.updatedAt ?? 0,
+      updatedAt: st.movedAt ?? st.updatedAt ?? 0, // when the position changed
     }
     for (const a of await db.listAnnotations(b.id)) snap.annotations.push({ sha: b.sha256, ...a })
     for (const bm of await db.listBookmarks(b.id)) snap.bookmarks.push({ sha: b.sha256, ...bm })
@@ -41,23 +70,23 @@ async function snapshotLocal() {
 /** The backup as it is in Drive: folder ids, book files and snapshot (null
  *  when there is none). Null without an Everyread folder. Throws on a snapshot
  *  this version can't read, so that nobody overwrites it. */
-async function readRemote(token) {
-  const root = await findFile(token, FOLDER)
+async function readRemote() {
+  const root = await findFile(FOLDER)
   if (!root) return null
-  const rootFiles = await listChildren(token, root.id)
+  const rootFiles = await listChildren(root.id)
   const libId = rootFiles.find(f => f.name === LIBRARY_FILE)?.id
   const booksDir = rootFiles.find(f => f.name === BOOKS_DIR)?.id
   let snap = null
   if (libId) {
-    snap = JSON.parse(await (await downloadFile(token, libId)).text())
+    snap = JSON.parse(await (await downloadFile(libId)).text())
     if (snap?.version !== 1) throw new Error(t('err_backup_format'))
   }
   return { rootId: root.id, libId, snap,
-    bookFiles: booksDir ? await listChildren(token, booksDir) : [] }
+    bookFiles: booksDir ? await listChildren(booksDir) : [] }
 }
 
-const writeSnapshot = (token, snap, { rootId, libId }) =>
-  uploadFile(token, LIBRARY_FILE, 'application/json',
+const writeSnapshot = (snap, { rootId, libId }) =>
+  uploadFile(LIBRARY_FILE, 'application/json',
     new Blob([JSON.stringify(snap)], { type: 'application/json' }),
     { parentId: rootId, existingId: libId })
 
@@ -70,58 +99,102 @@ const filterSnapshot = (snap, keep) => ({
   bookmarks: (snap.bookmarks ?? []).filter(b => keep(b.sha)),
 })
 
-/** Back the library up to Drive. Books that are only in the backup (removed
- *  from this device, or added on another one) stay in it. Returns the number
- *  of this device's books included. */
-export async function backupToDrive(token, { onProgress } = {}) {
-  const snap = await snapshotLocal()
+/** Back the library up to Drive, merged with what other devices put there.
+ *  Books that are only in the backup (removed from this device, or added on
+ *  another one) stay in it. Returns the number of this device's books included.
+ *  `auto` (nobody asked for it): leaves out books that were removed from Drive
+ *  on another device, instead of uploading them again. */
+export const backupToDrive = options => exclusive(() => backup(options))
+
+async function backup({ onProgress, auto = false } = {}) {
+  let snap = await snapshotLocal()
+  let remote = await readRemote()
+  if (auto) {
+    const wanted = new Set((remote?.snap?.books ?? []).map(b => b.sha256))
+    for (const b of snap.books)
+      if (!(await db.getState(b.id))?.syncedMarks) wanted.add(b.sha256) // never synced: new
+    snap = filterSnapshot(snap, sha => wanted.has(sha))
+    if (!snap.books.length) return 0
+  }
   if (!snap.books.length) throw new Error(t('err_nothing_to_back_up'))
-  const remote = await readRemote(token)
-  const rootId = remote?.rootId ?? await ensureFolder(token, FOLDER)
-  const booksDir = await ensureFolder(token, BOOKS_DIR, rootId)
+  const rootId = remote?.rootId ?? await ensureFolder(FOLDER)
+  const booksDir = await ensureFolder(BOOKS_DIR, rootId)
   const remoteBooks = new Set((remote?.bookFiles ?? []).map(f => f.name))
-  let done = 0
+  let done = 0, uploaded = false
   for (const b of snap.books) {
     onProgress?.({ done, total: snap.books.length, label: b.title })
     const name = `${b.sha256}.${b.format}`
     if (!remoteBooks.has(name)) {
       const file = await db.getFile(b.id)
-      if (file) await uploadFile(token, name,
+      if (file) await uploadFile(name,
         file.type || 'application/octet-stream', file, { parentId: booksDir })
+      uploaded = true
     }
     done++
     onProgress?.({ done, total: snap.books.length, label: b.title })
   }
+  // uploads take a while: merge with what the backup holds by now
+  if (uploaded) remote = await readRemote()
   // the snapshot itself (books are immutable; only state ever changes)
   const here = new Set(snap.books.map(b => b.sha256))
   const others = filterSnapshot(remote?.snap ?? {}, sha => !here.has(sha))
-  await writeSnapshot(token, {
-    ...snap,
-    books: [...snap.books, ...others.books],
-    states: { ...others.states, ...snap.states },
-    annotations: [...snap.annotations, ...others.annotations],
-    bookmarks: [...snap.bookmarks, ...others.bookmarks],
-  }, { rootId, libId: remote?.libId })
+  const merged = { ...snap, books: [...snap.books, ...others.books],
+    states: others.states, annotations: others.annotations, bookmarks: others.bookmarks }
+  const inBackup = new Set((remote?.snap?.books ?? []).map(b => b.sha256))
+  const known = new Map() // local id -> keys of the marks this device has
+  for (const { id, sha256: sha } of snap.books) {
+    const state = mergeState(snap.states[sha], remote?.snap?.states?.[sha])
+    if (state) merged.states[sha] = state
+    // a book that isn't in the backup (any more) has nothing deleted from it
+    const base = new Set(inBackup.has(sha) ? (await db.getState(id))?.syncedMarks : [])
+    const keys = new Set()
+    for (const [list, keyOf] of [['annotations', annotationKey], ['bookmarks', bookmarkKey]]) {
+      const ofBook = marks => (marks ?? []).filter(m => m.sha === sha)
+      const local = ofBook(snap[list])
+      merged[list].push(...mergeMarks(local, ofBook(remote?.snap?.[list]), base, keyOf))
+      for (const m of local) keys.add(keyOf(m))
+    }
+    known.set(id, keys)
+  }
+  await writeSnapshot(merged, { rootId, libId: remote?.libId })
+  for (const [id, keys] of known) await saveSyncedMarks(id, keys)
   localStorage.setItem('everyread-last-sync', String(Date.now()))
   return snap.books.length
 }
 
 /** Remove one book from the backup: its file goes to Drive's trash, its entries
  *  leave the snapshot. Does nothing when the book isn't backed up. */
-export async function deleteFromDrive(token, sha256) {
-  const remote = sha256 && await readRemote(token)
+export const deleteFromDrive = sha256 => exclusive(() => remove(sha256))
+
+async function remove(sha256) {
+  const remote = sha256 && await readRemote()
   if (!remote) return
   for (const f of remote.bookFiles)
-    if (f.name.startsWith(`${sha256}.`)) await trashFile(token, f.id)
+    if (f.name.startsWith(`${sha256}.`)) await trashFile(f.id)
   if (remote.snap?.books?.some(b => b.sha256 === sha256))
-    await writeSnapshot(token, filterSnapshot(remote.snap, sha => sha !== sha256), remote)
+    await writeSnapshot(filterSnapshot(remote.snap, sha => sha !== sha256), remote)
 }
 
 /** Restore from Drive into the local library (books + positions +
  *  highlights + bookmarks). Returns the number of books imported. */
-export async function restoreFromDrive(token, { onProgress } = {}) {
-  const { snap, bookFiles } = await readRemote(token) ?? {}
+export const restoreFromDrive = options => exclusive(async () => {
+  const { snap, bookFiles } = await readRemote() ?? {}
   if (!snap) throw new Error(t('err_no_backup'))
+  return restore(snap, bookFiles, options)
+})
+
+/** Take over what other devices read and marked, in the books that are on this
+ *  device: it never adds books, since one may have been removed here on
+ *  purpose. The state of the open book (`openId`) belongs to the reader:
+ *  `onOpenBook` gets the one in the backup instead. */
+export const pullFromDrive = ({ openId, onOpenBook } = {}) => exclusive(async () => {
+  const { snap } = await readRemote() ?? {}
+  if (!snap) return
+  const here = new Set((await db.listBooks()).map(b => b.sha256))
+  await restore(filterSnapshot(snap, sha => here.has(sha)), [], { openId, onOpenBook })
+})
+
+async function restore(snap, bookFiles, { onProgress, openId = null, onOpenBook } = {}) {
   const remoteBooks = new Map(bookFiles.map(f => [f.name, f]))
   const localShas = new Set((await db.listBooks()).map(b => b.sha256))
   const files = []
@@ -132,7 +205,7 @@ export async function restoreFromDrive(token, { onProgress } = {}) {
     if (!b.sha256 || localShas.has(b.sha256)) continue
     const remote = remoteBooks.get(`${b.sha256}.${b.format}`)
     if (!remote) continue
-    const blob = await downloadFile(token, remote.id)
+    const blob = await downloadFile(remote.id)
     files.push(new File([blob], `${b.title}.${b.format}`))
   }
   // import through the normal pipeline: metadata + covers extracted,
@@ -145,27 +218,37 @@ export async function restoreFromDrive(token, { onProgress } = {}) {
   for (const [sha, st] of Object.entries(snap.states ?? {})) {
     const id = bySha.get(sha)
     if (!id) continue
+    if (id === openId) { await onOpenBook?.(st); continue }
     const local = await db.getState(id)
-    if (!local || (st.updatedAt ?? 0) > (local.updatedAt ?? 0)) {
-      await db.saveState(id, { fraction: st.fraction, locator: st.locator,
-        page: st.page, readSeconds: st.readSeconds })
+    const readSeconds = Math.max(st.readSeconds ?? 0, local?.readSeconds ?? 0)
+    const at = st.updatedAt ?? 0
+    // keep the time it was read at, or this copy would look like the newest
+    if (!local || at > (local.movedAt ?? local.updatedAt ?? 0))
+      await db.saveState(id, { fraction: st.fraction, locator: st.locator, page: st.page,
+        readSeconds, movedAt: at, updatedAt: Math.max(at, local?.updatedAt ?? 0) })
+    else if (readSeconds > (local.readSeconds ?? 0))
+      await db.saveState(id, { readSeconds, updatedAt: local.updatedAt })
+  }
+  for (const { sha256: sha } of snap.books ?? []) {
+    const id = bySha.get(sha)
+    if (!id) continue
+    // marks that are only on this device stay out of the list: not synced yet
+    const synced = new Set((await db.getState(id))?.syncedMarks)
+    const annotations = new Set((await db.listAnnotations(id)).map(annotationKey))
+    for (const a of (snap.annotations ?? []).filter(a => a.sha === sha)) {
+      synced.add(annotationKey(a))
+      if (annotations.has(annotationKey(a))) continue
+      await db.addAnnotation({ bookId: id, cfi: a.cfi, kind: a.kind,
+        text: a.text, note: a.note, color: a.color, createdAt: a.createdAt })
     }
-  }
-  for (const a of snap.annotations ?? []) {
-    const id = bySha.get(a.sha)
-    if (!id) continue
-    const local = await db.listAnnotations(id)
-    if (local.some(x => x.cfi === a.cfi)) continue
-    await db.addAnnotation({ bookId: id, cfi: a.cfi, kind: a.kind,
-      text: a.text, note: a.note, color: a.color, createdAt: a.createdAt })
-  }
-  for (const bm of snap.bookmarks ?? []) {
-    const id = bySha.get(bm.sha)
-    if (!id) continue
-    const local = await db.listBookmarks(id)
-    if (local.some(x => x.cfi === bm.cfi || (x.page != null && x.page === bm.page))) continue
-    await db.addBookmark({ bookId: id, cfi: bm.cfi, page: bm.page,
-      fraction: bm.fraction, label: bm.label, createdAt: bm.createdAt })
+    const bookmarks = new Set((await db.listBookmarks(id)).map(bookmarkKey))
+    for (const bm of (snap.bookmarks ?? []).filter(b => b.sha === sha)) {
+      synced.add(bookmarkKey(bm))
+      if (bookmarks.has(bookmarkKey(bm))) continue
+      await db.addBookmark({ bookId: id, cfi: bm.cfi, page: bm.page,
+        fraction: bm.fraction, label: bm.label, createdAt: bm.createdAt })
+    }
+    await saveSyncedMarks(id, synced)
   }
   localStorage.setItem('everyread-last-sync', String(Date.now()))
   return files.length
