@@ -77,6 +77,14 @@ def visible(page, sel):
     except Exception:
         return False
 
+def show_bars(page):
+    """Books open with the bars hidden: show them the way a reader does."""
+    for _ in range(3): # a click may first clear a text selection
+        if not page.locator('#reader-view.immersive').count(): return
+        v = page.viewport_size
+        page.mouse.click(v['width'] // 2, v['height'] // 2)
+        page.wait_for_timeout(350)
+
 # ---------------------------------------------------------------- run 1: desktop
 def desktop(p):
     print('[desktop] load app')
@@ -105,7 +113,7 @@ def desktop(p):
        not visible(page, '#library-view'))
     page.wait_for_function(
         "() => document.querySelector('#reader-title')?.textContent?.trim() !== ''")
-    ok('reader title set', page.locator('#reader-title').inner_text() == 'Everyread Test Book')
+    ok('reader title set', page.locator('#reader-title').text_content() == 'Everyread Test Book')
 
     print('[desktop] paginated content renders')
     page.wait_for_function(
@@ -143,21 +151,21 @@ def desktop(p):
     ok('footnote popup closes', page.evaluate(
         "() => document.getElementById('footnote-pop').hidden"))
     print('[desktop] page numbers (book-wide by default)')
-    # book mode: the total must exceed any single chapter's page count (~3)
+    # book mode: the total must exceed any single chapter's page count (~2)
     page.wait_for_function(
         "() => { const m = /p\\. \\d+ \\/ (\\d+) · \\d+%/.exec("
         "document.querySelector('#seek-label').textContent);"
-        " return m && +m[1] >= 7 }", timeout=15000)
-    seek_txt = page.locator('#seek-label').inner_text()
+        " return m && +m[1] >= 5 }", timeout=15000)
+    seek_txt = page.locator('#seek-label').text_content()
     ok('book-wide page total (not per-chapter)', True, seek_txt)
     p0 = page.evaluate(
-        "() => document.querySelector('foliate-view').renderer.feet[0].textContent")
+        "() => document.querySelector('#page-foot').textContent")
     page.keyboard.press('ArrowRight')
     page.wait_for_function(
-        "() => document.querySelector('foliate-view').renderer.feet[0].textContent"
+        "() => document.querySelector('#page-foot').textContent"
         " !== '%s'" % p0, timeout=10000)
     p1 = page.evaluate(
-        "() => document.querySelector('foliate-view').renderer.feet[0].textContent")
+        "() => document.querySelector('#page-foot').textContent")
     ok('page number printed in the page footer advances on page turn',
        True, f'{p0} -> {p1}')
     # seek deep into the book: the number must run continuously past chapter 1
@@ -167,13 +175,14 @@ def desktop(p):
         s.dispatchEvent(new Event('input', { bubbles: true }))
     }""")
     page.wait_for_function(
-        "() => +document.querySelector('foliate-view').renderer.feet[0].textContent > 5",
+        "() => +document.querySelector('#page-foot').textContent >= 5",
         timeout=15000)
     deep = page.evaluate(
-        "() => +document.querySelector('foliate-view').renderer.feet[0].textContent")
-    ok('page number runs continuously across chapters', deep > 5, f'footer {deep}')
+        "() => +document.querySelector('#page-foot').textContent")
+    ok('page number runs continuously across chapters', deep >= 5, f'footer {deep}')
 
     print('[desktop] page-number setting (chapter / off)')
+    show_bars(page)
     page.click('#menu-btn')
     page.wait_for_selector('#reader-sheet:not([hidden])')
     ok('reader menu drops from the top bar on desktop',
@@ -214,15 +223,15 @@ def desktop(p):
     page.wait_for_function(
         "() => { const m = /p\\. \\d+ \\/ (\\d+) · \\d+%/.exec("
         "document.querySelector('#seek-label').textContent);"
-        " return m && +m[1] < 7 }", timeout=10000)
+        " return m && +m[1] < 5 }", timeout=10000)
     ok('chapter mode shows per-chapter totals',
-       True, page.locator('#seek-label').inner_text())
+       True, page.locator('#seek-label').text_content())
     page.click('button[data-page-mode="off"]')
     page.wait_for_function(
-        "() => /%/.test(document.querySelector('#reader-progress').textContent)"
+        "() => /%/.test(document.querySelector('#seek-label').textContent)"
         " && /%/.test(document.querySelector('#seek-label').textContent)", timeout=10000)
     ok('off mode falls back to a percentage', True,
-       page.locator('#seek-label').inner_text())
+       page.locator('#seek-label').text_content())
     page.click('button[data-page-mode="book"]')
     page.keyboard.press('Escape')   # close sheet
     # return to mid-book so the rest of the journey has room to page forward
@@ -253,6 +262,7 @@ def desktop(p):
     ok('wheel up turned back', fb < fw, f'{fw:.4f} -> {fb:.4f}')
 
     print('[desktop] in-book full-text search')
+    show_bars(page)
     page.click('#menu-btn')
     page.wait_for_selector('#reader-sheet:not([hidden])')
     page.click('button[data-tab="search"]')
@@ -274,10 +284,12 @@ def desktop(p):
 
     print('[desktop] bookmarks')
     fbm = page.evaluate(FRACTION)
+    show_bars(page)
     page.click('#bookmark-btn')
     page.wait_for_timeout(400)
     ok('bookmark icon turns marked', page.evaluate(
         "() => document.getElementById('bookmark-btn').classList.contains('marked')"))
+    show_bars(page)
     page.click('#menu-btn')
     page.click('button[data-tab="bookmarks"]')
     page.wait_for_selector('.bookmark-row', timeout=5000)
@@ -285,6 +297,7 @@ def desktop(p):
     page.keyboard.press('Escape')  # close sheet
     page.mouse.wheel(0, 240)   # move away
     page.wait_for_function(f"() => (%s)() > {fbm}" % FRACTION, timeout=10000)
+    show_bars(page)
     page.click('#menu-btn')
     page.click('button[data-tab="bookmarks"]')
     page.wait_for_selector('.bookmark-row')
@@ -348,6 +361,7 @@ def desktop(p):
     ok('translation popup closes', page.evaluate(
         "() => document.getElementById('dict-pop').hidden"))
     page.click('#sel-highlight')
+    show_bars(page)
     page.click('#menu-btn')
     page.wait_for_timeout(300)  # let the sheet's drop animation finish
     page.click('button[data-tab="quotes"]')
@@ -370,6 +384,7 @@ def desktop(p):
     page.locator('.book-card').first.click()
     page.wait_for_selector('#reader-view[data-ready]', timeout=10000)
     page.wait_for_timeout(1500)
+    show_bars(page)
     page.click('#menu-btn')
     page.click('button[data-tab="quotes"]')
     page.wait_for_selector('.quote-row', timeout=5000)
@@ -378,10 +393,12 @@ def desktop(p):
     print('[desktop] read aloud (TTS)')
     page.keyboard.press('Escape')   # close sheet
     page.wait_for_timeout(300)
+    show_bars(page)
     page.click('#listen-btn')
     page.wait_for_timeout(500)
     ok('listen button enters playing state', page.evaluate(
         "() => document.getElementById('listen-btn').classList.contains('playing')"))
+    show_bars(page)
     page.click('#listen-btn')
     page.wait_for_timeout(300)
     ok('listen button stops', page.evaluate(
@@ -417,36 +434,39 @@ def desktop(p):
     page.wait_for_selector('canvas.pdf-page.front')
     ok('pdf.js rendered a page canvas', True)
     page.wait_for_function(
-        "() => document.querySelector('#reader-progress')?.textContent?.includes('1 / 2')")
+        "() => document.querySelector('#seek-label')?.textContent?.includes('1 / 2')")
     ok('PDF progress label "1 / 2"', True)
-    pdf_seek = page.locator('#seek-label').inner_text()
+    pdf_seek = page.locator('#seek-label').text_content()
     ok('PDF seek bar shows page + percentage',
        '1 / 2' in pdf_seek and '%' in pdf_seek, pdf_seek)
     page.keyboard.press('ArrowRight')
     page.wait_for_function(
-        "() => document.querySelector('#reader-progress')?.textContent?.includes('2 / 2')")
+        "() => document.querySelector('#seek-label')?.textContent?.includes('2 / 2')")
     ok('ArrowRight turned PDF to page 2', True)
     page.mouse.move(640, 400)
     page.mouse.wheel(0, -240)
     page.wait_for_function(
-        "() => document.querySelector('#reader-progress')?.textContent?.includes('1 / 2')")
+        "() => document.querySelector('#seek-label')?.textContent?.includes('1 / 2')")
     ok('wheel up turned PDF back to page 1', True)
+    show_bars(page)
     page.click('#bookmark-btn')
     page.wait_for_timeout(400)
     ok('PDF bookmark saved (icon marked)', page.evaluate(
         "() => document.getElementById('bookmark-btn').classList.contains('marked')"))
     page.keyboard.press('ArrowRight')
     page.wait_for_function(
-        "() => document.querySelector('#reader-progress')?.textContent?.includes('2 / 2')")
+        "() => document.querySelector('#seek-label')?.textContent?.includes('2 / 2')")
+    show_bars(page)
     page.click('#menu-btn')
     page.click('button[data-tab="bookmarks"]')
     page.wait_for_selector('.bookmark-row')
     page.locator('.bookmark-row').first.click()
     page.wait_for_function(
-        "() => document.querySelector('#reader-progress')?.textContent?.includes('1 / 2')")
+        "() => document.querySelector('#seek-label')?.textContent?.includes('1 / 2')")
     ok('PDF bookmark jump returns to page 1', True)
 
     print('[desktop] PDF text search')
+    show_bars(page)
     page.click('#menu-btn')
     page.wait_for_selector('#reader-sheet:not([hidden])')
     page.click('button[data-tab="search"]')
@@ -460,7 +480,7 @@ def desktop(p):
     page.locator('.search-result').last.click()
     page.wait_for_selector('.pdf-search-hit', timeout=10000)
     page.wait_for_function(
-        "() => document.querySelector('#reader-progress')?.textContent?.includes('2 / 2')")
+        "() => document.querySelector('#seek-label')?.textContent?.includes('2 / 2')")
     ok('PDF match jumps to its page and is highlighted', True)
     page.keyboard.press('ArrowLeft')
     page.wait_for_timeout(700)
@@ -546,6 +566,7 @@ def mobile(p):
     ok('left-edge tap turned back', f2 < f1 - 0.001, f'{f1:.4f} -> {f2:.4f}')
 
     print('[mobile] reader menu sheet + TOC')
+    show_bars(page)
     page.locator('#menu-btn').tap()
     page.wait_for_selector('#reader-sheet:not([hidden])')
     ok('menu sheet opens on tap', visible(page, '#reader-sheet'))
@@ -559,6 +580,7 @@ def mobile(p):
     ok('sheet closed after TOC navigation', page.locator('#reader-sheet').is_hidden())
 
     print('[mobile] font size setting')
+    show_bars(page)
     page.locator('#menu-btn').tap()
     page.wait_for_selector('#reader-sheet:not([hidden])')
     page.locator('#sheet-tabs button[data-tab="settings"]').tap()
@@ -585,6 +607,7 @@ def mobile(p):
     ok('slider seeks near end of book', f3 > 0.7, f'fraction {f3:.4f}')
 
     print('[mobile] immersive mode via center tap')
+    show_bars(page)
     page.touchscreen.tap(int(w * 0.5), int(h * 0.5))
     page.wait_for_selector('#reader-view.immersive')
     ok('center tap hides the bars', True)
@@ -595,6 +618,7 @@ def mobile(p):
 
     print('[mobile] Android back navigation')
     # back with the menu sheet open: closes the sheet, stays in the book
+    show_bars(page)
     page.locator('#menu-btn').tap()
     page.wait_for_selector('#reader-sheet:not([hidden])')
     page.wait_for_timeout(300)
@@ -1009,7 +1033,7 @@ def resume(p):
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
 
-    PAGE_OF = "() => +document.querySelector('foliate-view').renderer.feet[0].textContent"
+    PAGE_OF = "() => +document.querySelector('#page-foot').textContent"
 
     page.goto(BASE, wait_until='networkidle')
     page.set_input_files('#file-input', EPUB)
@@ -1023,7 +1047,7 @@ def resume(p):
     page.wait_for_function(PAGE_OF + " > 1", timeout=10000)
     page.wait_for_timeout(1200)  # pause: the debounced save settles
     before = page.evaluate("""() => ({
-        page: +document.querySelector('foliate-view').renderer.feet[0].textContent,
+        page: +document.querySelector('#page-foot').textContent,
         fraction: document.querySelector('foliate-view').lastLocation.fraction,
     })""")
     ok('reading position recorded', before['page'] > 1, str(before))
@@ -1063,7 +1087,7 @@ def resume(p):
     # measuring completes, which re-emits the position — wait for it to settle
     page.wait_for_timeout(2500)
     after = page.evaluate("""() => ({
-        page: +document.querySelector('foliate-view').renderer.feet[0].textContent,
+        page: +document.querySelector('#page-foot').textContent,
         fraction: document.querySelector('foliate-view').lastLocation.fraction,
     })""")
     ok('relaunch restores the exact same page',
@@ -1103,6 +1127,7 @@ def resume(p):
        f"{saved_cfi!r} -> {shrunk_cfi!r} -> {grown_cfi!r}")
 
     # turning the setting off returns to the library on launch
+    show_bars(page)
     page.click('#menu-btn')
     page.wait_for_selector('#reader-sheet:not([hidden])')
     page.wait_for_timeout(300)  # sheet drop animation
@@ -1165,8 +1190,9 @@ def language(p):
     ok('book page still fills the view', fill >= 0.85, f'{100*fill:.0f}%')
     page.wait_for_function(
         "() => document.querySelector('#seek-label').textContent.includes('עמ׳')")
-    ok('page label is Hebrew', True, page.locator('#seek-label').inner_text())
+    ok('page label is Hebrew', True, page.locator('#seek-label').text_content())
 
+    show_bars(page)
     page.click('#menu-btn')
     page.wait_for_selector('#reader-sheet:not([hidden])')
     page.wait_for_timeout(300)  # drop animation
@@ -1183,7 +1209,7 @@ def language(p):
     page.select_option('#reader-lang-select', 'en')
     ok('switching back to English in the reader', page.evaluate(ROOT) == ['en', 'ltr']
        and page.locator('#auto-resume-toggle').inner_text() == 'Off'
-       and page.locator('#seek-label').inner_text().startswith('p. '))
+       and page.locator('#seek-label').text_content().startswith('p. '))
     page.select_option('#reader-lang-select', 'he')
     page.keyboard.press('Escape')   # close sheet
     page.keyboard.press('Escape')   # close book
@@ -1214,6 +1240,7 @@ def language(p):
     page.wait_for_selector('.book-card')
     page.locator('.book-card').first.tap()
     page.wait_for_selector('#reader-view[data-ready]')
+    show_bars(page)
     page.locator('#menu-btn').tap()
     page.locator('#sheet-tabs button[data-tab="settings"]').tap()
     page.wait_for_timeout(300)
@@ -1405,6 +1432,7 @@ def turning(p):
     page.wait_for_timeout(400)
     ok('"Got it" closes the guide without turning the page',
        not visible(page, '#page-guide') and page.evaluate(POS) == p0)
+    show_bars(page)
     page.locator('#menu-btn').tap()
     page.locator('#sheet-tabs button[data-tab="settings"]').tap()
     page.locator('#guide-open').tap()
@@ -1414,6 +1442,7 @@ def turning(p):
     page.wait_for_timeout(300)
     ok('Android back closes the guide, not the book',
        not visible(page, '#page-guide') and visible(page, '#reader-view'))
+    show_bars(page)
     page.locator('#back-btn').tap()
     page.wait_for_selector('#library-view:not([hidden])')
     page.locator('.book-card').first.tap()
@@ -1478,7 +1507,7 @@ def turning(p):
     b = page.evaluate(POS)
     ok('4 quick taps turn 4 pages', b == want, f'{a} -> {b}, expected {want}')
     touch(at=.5)
-    ok('center tap still toggles the bars', page.locator('#reader-view.immersive').count() == 1)
+    ok('center tap still toggles the bars', page.locator('#reader-view.immersive').count() == 0)
     ctx.close()
 
     # ---- reduced motion ----
@@ -1535,10 +1564,6 @@ def typography(p):
         .map(f => f.family.replace(/"/g, '') + (f.unicodeRange.includes('U+590') ? ' hebrew' : ' latin'))""" % DOC
     BOX = """() => { const r = document.querySelector('#reader-container').getBoundingClientRect()
         return { top: r.top, height: r.height, view: innerHeight } }"""
-    # first words on the page, and whether a given text is on it
-    ON_PAGE = """snippet => { const v = document.querySelector('foliate-view')
-        const r = v.lastLocation.range
-        return r.toString().includes(snippet) }"""
     PAGE_TEXT = "() => document.querySelector('foliate-view').lastLocation.range.toString()"
 
     def open_book(file, device='Pixel 7', name=None):
@@ -1555,6 +1580,7 @@ def typography(p):
         return ctx, page
 
     def settings(page):
+        show_bars(page)
         page.locator('#menu-btn').click()
         page.locator('#sheet-tabs button[data-tab="settings"]').click()
 
@@ -1572,8 +1598,8 @@ def typography(p):
     ctx, page = open_book(EPUB)
     ok('book opens in its own font', 'Everyread' not in page.evaluate(STYLE, 'fontFamily'))
     default_line = page.evaluate(LINE)
-    ok('page number shows as soon as the book opens',
-       page.locator('#reader-progress').text_content().startswith('p. '))
+    page.wait_for_function("() => /^p\\. 1 \\//.test(document.querySelector('#seek-label').textContent)")
+    ok('the book opens on page 1', page.locator('#page-foot').inner_text() == '1')
     settings(page)
     ids = page.locator('#font-select option').evaluate_all('os => os.map(o => o.value)')
     ok('six fonts besides the book\'s own', len(ids) == 7 and ids[0] == '', str(ids))
@@ -1625,23 +1651,15 @@ def typography(p):
     # ---- hidden bars give their space to the page, and the place is kept ----
     page.keyboard.press('ArrowRight')
     page.wait_for_timeout(600)
-    before = page.evaluate(BOX)
-    start = page.evaluate(PAGE_TEXT).strip()[:30]
-    page.screenshot(path=f'{SHOTS}/21-bars-shown.png')
-    center(page)
     full = page.evaluate(BOX)
-    ok('EPUB: hidden bars leave the whole screen to the page',
-       full['top'] == 0 and full['height'] == full['view'] > before['height'], f'{before} -> {full}')
+    ok('EPUB: the page has the whole screen', full['top'] == 0 and full['height'] == full['view'])
     ok('EPUB: the text fills it', page.evaluate(PAGE_FILL) > 0.9)
     page.screenshot(path=f'{SHOTS}/22-bars-hidden.png')
-    kept = page.evaluate(ON_PAGE, start)
-    for _ in range(6):
-        center(page)
-        kept = kept and page.evaluate(ON_PAGE, start)
+    start = page.evaluate(PAGE_TEXT)
     center(page)
-    ok('EPUB: showing the bars restores the page area', page.evaluate(BOX) == before)
-    ok('EPUB: the place is kept however often the bars are toggled',
-       kept and page.evaluate(ON_PAGE, start), start)
+    ok('EPUB: showing the bars leaves the text where it was',
+       page.evaluate(BOX) == full and page.evaluate(PAGE_TEXT) == start)
+    page.screenshot(path=f'{SHOTS}/21-bars-shown.png')
     ctx.close()
 
     # ---- Hebrew letters: own glyphs, or the matching Hebrew font ----
@@ -1656,14 +1674,14 @@ def typography(p):
         ok(f'Hebrew text in {font} uses {letters} letters', True)
     page.select_option('#font-select', 'frank-ruhl-libre')
     close_settings(page)
-    center(page)
+    page.keyboard.press('ArrowLeft') # a turn hides the bars again
+    page.wait_for_timeout(500)
     page.screenshot(path=f'{SHOTS}/23-hebrew-full-page.png')
     ctx.close()
 
     # ---- desktop: full height, readable line length ----
     ctx, page = open_book(EPUB, device=None)
-    center(page)
-    ok('desktop: hidden bars leave the whole height', page.evaluate(BOX)['height'] == 900)
+    ok('desktop: the page has the whole height', page.evaluate(BOX)['height'] == 900)
     width = page.evaluate("() => { const d = %s; return d.querySelector('p').getClientRects()[0].width }" % DOC)
     ok('desktop: lines stay at a readable width', width <= 640, f'{width:.0f}px')
     page.screenshot(path=f'{SHOTS}/24-desktop-full-page.png')
@@ -1674,16 +1692,14 @@ def typography(p):
     PDF_H = "() => document.querySelector('canvas.pdf-page.front').getBoundingClientRect().height"
     h = page.evaluate(PDF_H)
     center(page)
-    page.wait_for_function(f"h => ({PDF_H})() > h + 20", arg=h)
-    ok('PDF: the page grows into the space', page.evaluate(PDF_H) <= 900,
-       f'{h:.0f}px -> {page.evaluate(PDF_H):.0f}px')
+    ok('PDF: the page has the whole height, bars or not',
+       h > 840 and page.evaluate(PDF_H) == h, f'{h:.0f}px')
     # a turn immediately followed by a resize must keep the turned page
     page.keyboard.press('ArrowRight')
     page.set_viewport_size({'width': 1280, 'height': 700})
     page.wait_for_function(f"() => {{ const h = ({PDF_H})(); return h > 500 && h <= 700 }}")
     ok('PDF: resizing during a turn keeps the turned page',
-       page.locator('#reader-progress').text_content().startswith('2 / 2'))
-    center(page)
+       page.locator('#seek-label').text_content().startswith('2 / 2'))
     settings(page)
     ok('PDF: no font or spacing controls',
        not visible(page, '#font-row') and not visible(page, '#line-row'))
@@ -1700,9 +1716,8 @@ def typography(p):
     a = page.evaluate(TOP)
     center(page)
     b = page.evaluate(TOP)
-    ok('TXT: hidden bars leave the whole screen, same line on top',
-       b['h'] == page.viewport_size['height'] and abs(a['top'] - b['top']) <= 1, f'{a} -> {b}')
-    center(page)
+    ok('TXT: the bars leave the text alone',
+       a['h'] == b['h'] > page.viewport_size['height'] - 30 and abs(a['top'] - b['top']) <= 1, f'{a} -> {b}')
     settings(page)
     page.select_option('#font-select', 'david-libre')
     for _ in range(4):
@@ -1718,10 +1733,179 @@ def typography(p):
     print(f'TYPOGRAPHY: {len(PASS) - pass_before} checks passed')
 
 
+def pages(p):
+    """Page numbers: one screenful each. A turn adds exactly 1 — through the
+    whole book, across chapters — and only a new layout changes the total."""
+    print('\n[pages] page numbers')
+    import io, zipfile
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    LABEL = "() => document.querySelector('#seek-label').textContent"
+    COUNTED = f"() => /\\d+ \\/ \\d+ ·/.test(({LABEL})())"
+    PAGE_TEXT = "() => document.querySelector('foliate-view').lastLocation.range.toString()"
+
+    def numbers(page):
+        a, b = page.evaluate(LABEL).split('·')[0].split('/')
+        return int(a.split()[-1]), int(b)
+
+    def open_book(file, settings={}, watch=False):
+        ctx = browser.new_context(**p.devices['Pixel 7'], locale='en-US')
+        ctx.add_init_script("localStorage.setItem('everyread-guide-seen', '1')")
+        for k, v in settings.items():
+            ctx.add_init_script(f"localStorage.getItem('{k}') ?? localStorage.setItem('{k}', '{v}')")
+        page = ctx.new_page()
+        page.set_default_timeout(30000)
+        page.goto(BASE, wait_until='networkidle')
+        if watch: # every text the readout ever shows
+            page.evaluate("""() => { window.seen = []; const el = document.querySelector('#seek-label')
+                new MutationObserver(() => seen.push(el.textContent)).observe(el, { childList: true }) }""")
+        page.set_input_files('#file-input', file)
+        page.locator('.book-card').first.tap()
+        page.wait_for_selector('#reader-view[data-ready]')
+        return ctx, page
+
+    def turn(page, key):
+        page.keyboard.press(key)
+        page.wait_for_function("() => !document.querySelector('foliate-view').renderer.locked")
+        page.wait_for_timeout(120)
+        page.wait_for_function("() => !document.querySelector('foliate-view').renderer.locked")
+
+    def read_through(name, page, forward, back):
+        page.wait_for_function(COUNTED)
+        n, total = numbers(page)
+        ok(f'{name}: opens on page 1', n == 1, f'{n} / {total}')
+        seen = [n]
+        while n < total and len(seen) < 80:
+            turn(page, forward)
+            n, t = numbers(page)
+            assert t == total, f'{name}: total changed {total} -> {t}'
+            seen.append(n)
+        ok(f'{name}: every turn adds 1, cover to cover', seen == list(range(1, total + 1)), str(seen))
+        end = page.evaluate(PAGE_TEXT)
+        turn(page, forward)
+        ok(f'{name}: the last number is the last page',
+           numbers(page) == (total, total) and page.evaluate(PAGE_TEXT) == end)
+        for want in range(total - 1, 0, -1):
+            turn(page, back)
+            assert numbers(page) == (want, total), f'{name}: back to {want}: {numbers(page)}'
+        ok(f'{name}: and back again', True)
+
+    ctx, page = open_book(EPUB, watch=True)
+    read_through('English', page, 'ArrowRight', 'ArrowLeft')
+    totals = {s.split('·')[0].split('/')[1].strip() for s in page.evaluate('seen') if '/' in s}
+    ok('no provisional numbers while counting', len(totals) == 1, str(totals))
+
+    # ---- the bars change nothing, and one number shows at a time ----
+    for _ in range(6): turn(page, 'ArrowRight')
+    before = page.evaluate(LABEL), page.evaluate(PAGE_TEXT)
+    for i in range(6):
+        page.touchscreen.tap(206, 420)
+        page.wait_for_timeout(400)
+        shown = visible(page, '#seek-label'), visible(page, '#page-foot')
+        assert shown == (i % 2 == 0, i % 2 == 1), f'tap {i}: {shown}'
+        assert (page.evaluate(LABEL), page.evaluate(PAGE_TEXT)) == before, f'tap {i}'
+    ok('tapping the bars changes neither number nor text', True, before[0])
+    ok('one number at a time', True)
+    page.touchscreen.tap(206, 420)
+    page.wait_for_timeout(400)
+    page.touchscreen.tap(390, 420)
+    page.wait_for_timeout(500)
+    ok('turning a page hides the bars', page.locator('#reader-view.immersive').count() == 1)
+
+    # ---- a new layout recounts; a known one is remembered ----
+    old = numbers(page)
+    size = page.viewport_size
+    page.set_viewport_size({'width': size['height'], 'height': size['width']})
+    page.wait_for_function(f"o => ({COUNTED})() && !({LABEL})().includes('/ ' + o + ' ')", arg=old[1])
+    page.set_viewport_size(size)
+    page.wait_for_function(f"o => ({LABEL})().startsWith(o)", arg=f'p. {old[0]} / {old[1]}')
+    ok('rotating and back restores the same number', True, f'{old}')
+    show_bars(page)
+    page.locator('#menu-btn').tap()
+    page.locator('#sheet-tabs button[data-tab="settings"]').tap()
+    page.select_option('#font-select', 'opendyslexic')
+    page.wait_for_function(f"o => ({COUNTED})() && !({LABEL})().includes('/ ' + o + ' ')", arg=old[1])
+    a = numbers(page)
+    page.locator('button[data-page-mode="chapter"]').tap()
+    ch = numbers(page)
+    ok('chapter mode counts this chapter', ch[1] < a[1], f'{ch}')
+    page.locator('button[data-page-mode="off"]').tap()
+    ok('off mode shows no page number', page.locator('#page-foot').text_content() == ''
+       and page.evaluate(LABEL).endswith('%') and '/' not in page.evaluate(LABEL))
+    page.locator('button[data-page-mode="book"]').tap()
+    page.keyboard.press('Escape')
+    turn(page, 'ArrowRight')
+    ok('after a font change a turn adds 1', numbers(page) == (a[0] + 1, a[1]), f'{a} -> {numbers(page)}')
+    page.wait_for_timeout(600)
+    # reopening must not count again: a book copy would add a second view
+    ctx.add_init_script("""window.views = 0; new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes)
+        if (n.localName === 'foliate-view') views++ }).observe(document, { childList: true, subtree: true })""")
+    page.reload(wait_until='networkidle')
+    page.wait_for_selector('#reader-view[data-ready]')
+    page.wait_for_function(COUNTED)
+    page.wait_for_timeout(600)
+    ok('reopening remembers the count', numbers(page) == (a[0] + 1, a[1]) and page.evaluate('views') == 1)
+    ctx.close()
+
+    ctx, page = open_book(HEBREW)
+    read_through('Hebrew', page, 'ArrowLeft', 'ArrowRight')
+    ctx.close()
+    ctx, page = open_book(EPUB, {'everyread-font': 'literata', 'everyread-line-height': '2',
+                                 'everyread-font-scale': '1.6'})
+    read_through('Large type', page, 'ArrowRight', 'ArrowLeft')
+    ctx.close()
+
+    # ---- a long book: count in the background, page turns stay quick ----
+    buf = io.BytesIO()
+    with zipfile.ZipFile(EPUB) as src, zipfile.ZipFile(buf, 'w') as out:
+        chapter = src.read('OEBPS/chapter2.xhtml').decode()
+        body = chapter[chapter.index('<p>'):chapter.index('</body>')]
+        for item in src.infolist():
+            data = src.read(item)
+            if item.filename.endswith('content.opf'):
+                opf = data.decode()
+                extra = range(4, 61)
+                opf = opf.replace('</manifest>', ''.join(f'<item id="ch{i}" href="chapter{i}.xhtml" '
+                    'media-type="application/xhtml+xml"/>' for i in extra) + '</manifest>')
+                opf = opf.replace('</spine>', ''.join(f'<itemref idref="ch{i}"/>' for i in extra) + '</spine>')
+                data = opf.encode()
+            out.writestr(item, data)
+        for i in range(4, 61):
+            out.writestr(f'OEBPS/chapter{i}.xhtml', chapter.replace(body, body * 3))
+    ctx, page = open_book({'name': 'long.epub', 'mimeType': 'application/epub+zip', 'buffer': buf.getvalue()})
+    t0, slowest, turns = time.time(), 0, 0
+    while not page.evaluate(COUNTED) and time.time() - t0 < 60:
+        t = time.time()
+        turn(page, 'ArrowRight')
+        slowest = max(slowest, time.time() - t)
+        turns += 1
+    took = time.time() - t0
+    n, total = numbers(page)
+    ok('long book: counted while reading', n == turns + 1 and total > 400,
+       f'{total} pages in {took:.1f}s, page {n} after {turns} turns')
+    ok('long book: page turns stay quick meanwhile', slowest < 1.5, f'slowest {slowest:.2f}s')
+    ctx.close()
+
+    # ---- other formats ----
+    for name, file, foot in (('PDF', PDF, '1'), ('TXT', {'name': 'a.txt', 'mimeType': 'text/plain',
+                              'buffer': ('Some words. ' * 60 + '\\n\\n').encode() * 40}, '0%')):
+        ctx, page = open_book(file)
+        page.wait_for_timeout(500)
+        hidden = visible(page, '#seek-label'), visible(page, '#page-foot')
+        text = page.locator('#page-foot').inner_text()
+        page.touchscreen.tap(206, 420)
+        page.wait_for_timeout(400)
+        shown = visible(page, '#seek-label'), visible(page, '#page-foot')
+        ok(f'{name}: one number at a time', hidden == (False, True) and shown == (True, False)
+           and text == foot, text)
+        ctx.close()
+    browser.close()
+    print(f'PAGES: {len(PASS) - pass_before} checks passed')
+
+
 def main():
     global pass_before
     journeys = [desktop, mobile, upgrade, duplicates, sync, intake, resume,
-                language, storage, turning, typography]
+                language, storage, turning, typography, pages]
     wanted = sys.argv[2:]
     unknown = set(wanted) - {j.__name__ for j in journeys}
     if unknown:

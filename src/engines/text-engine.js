@@ -5,7 +5,7 @@ const DEFAULT_LINE_HEIGHT = 1.75
 
 export async function createTextReader({
   container, file, fraction = 0, theme, fontScale = 1, font = null, lineHeight = null,
-  onProgress, onCenterTap,
+  onProgress, onCenterTap, onTurn,
 }) {
   const text = await file.text()
 
@@ -55,6 +55,8 @@ export async function createTextReader({
     })
   }
   scroll.addEventListener('scroll', report, { passive: true })
+  for (const type of ['wheel', 'touchmove'])
+    scroll.addEventListener(type, () => onTurn?.(), { passive: true })
 
   // taps: edges scroll a page, center toggles immersive mode
   let sx = 0, sy = 0, st = 0, id = -1
@@ -68,6 +70,7 @@ export async function createTextReader({
     if (Math.hypot(e.clientX - sx, e.clientY - sy) > 12) return
     const r = scroll.getBoundingClientRect()
     const x = e.clientX - r.left
+    if (x < r.width * 0.25 || x > r.width * 0.75) onTurn?.()
     if (x < r.width * 0.25) scroll.scrollBy({ top: -scroll.clientHeight * 0.9, behavior: 'smooth' })
     else if (x > r.width * 0.75) scroll.scrollBy({ top: scroll.clientHeight * 0.9, behavior: 'smooth' })
     else onCenterTap?.()
@@ -84,7 +87,7 @@ export async function createTextReader({
     report()
   })
 
-  // a height change (bars hidden or shown) leaves the top line where it is;
+  // a height change leaves the top line where it is;
   // a new width rewraps the text, so find the place again
   const ro = new ResizeObserver(() => {
     if (scroll.clientWidth !== width && textHeight)
