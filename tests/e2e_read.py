@@ -1902,10 +1902,183 @@ def pages(p):
     print(f'PAGES: {len(PASS) - pass_before} checks passed')
 
 
+def back(p):
+    """The phone's Back button: closes one thing at a time and never leaves the
+    app while a book is open. Escape stands in for the button: with the app's
+    own key handler out of the way, the browser turns it into the same close
+    request (and applies the same rules about what happened without a touch)."""
+    print('\n[back] back button')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    NATIVE = """addEventListener('keydown', e => {
+        if (e.key === 'Escape') e.stopImmediatePropagation() }, true)"""
+    NO_WATCHER = "delete globalThis.CloseWatcher"
+
+    def launch(scripts=()):
+        ctx = browser.new_context(**p.devices['Pixel 7'], locale='en-US')
+        ctx.add_init_script("localStorage.setItem('everyread-guide-seen', '1')")
+        for s in scripts: ctx.add_init_script(s)
+        page = ctx.new_page()
+        page.set_default_timeout(15000)
+        page.goto(BASE, wait_until='networkidle')
+        page.set_input_files('#file-input', EPUB)
+        page.locator('.book-card').first.tap()
+        page.wait_for_selector('#reader-view[data-ready]')
+        page.keyboard.press('ArrowRight')
+        page.wait_for_timeout(900) # saved
+        return ctx, page
+
+    def relaunch(ctx, page):
+        page.close()
+        page = ctx.new_page()
+        page.goto(BASE, wait_until='networkidle')
+        page.wait_for_selector('#reader-view[data-ready]')
+        return page
+
+    in_book = lambda page: visible(page, '#reader-view')
+    def in_library(page):
+        page.wait_for_selector('#library-view:not([hidden])')
+        page.wait_for_timeout(300)
+        return page.url.startswith(BASE.rstrip('/')) and visible(page, '#library-view')
+
+    ctx, page = launch([NATIVE])
+    press = lambda: (page.keyboard.press('Escape'), page.wait_for_timeout(300))
+    page = relaunch(ctx, page)
+    press()
+    ok('reopened at launch, never touched: Back returns to the library', in_library(page))
+    ok('and uses up its history entry', page.evaluate('history.state') is None)
+
+    page = relaunch(ctx, page)
+    show_bars(page)
+    page.locator('#menu-btn').tap()
+    press()
+    ok('Back closes the menu first', in_book(page) and not visible(page, '#reader-sheet'))
+    press()
+    ok('a second Back, with no touch between, closes the book', in_library(page))
+
+    page.locator('.book-card').first.tap()
+    page.wait_for_selector('#reader-view[data-ready]')
+    page.evaluate("""() => { for (const id of ['reader-sheet', 'footnote-pop', 'dict-pop', 'page-guide'])
+        document.getElementById(id).hidden = false }""")
+    for layer in ('#page-guide', '#dict-pop', '#footnote-pop', '#reader-sheet'):
+        assert visible(page, layer), layer
+        press()
+        assert in_book(page) and not visible(page, layer), layer
+    ok('stacked layers close one per Back, the book stays', True)
+    press()
+    ok('then the book', in_library(page))
+
+    page.evaluate("() => document.getElementById('sync-btn').click()")
+    ok('sync window opens', visible(page, '#sync-modal'))
+    press()
+    ok('Back closes the sync window', not visible(page, '#sync-modal') and in_library(page))
+    ctx.close()
+
+    # ---- the other route: history (the book has been touched) ----
+    for name, scripts in (('history', []), ('no CloseWatcher', [NO_WATCHER])):
+        ctx, page = launch(scripts)
+        show_bars(page)
+        page.locator('#menu-btn').tap()
+        page.go_back()
+        page.wait_for_timeout(300)
+        ok(f'{name}: Back closes the menu, not the book', in_book(page) and not visible(page, '#reader-sheet'))
+        page.go_back()
+        ok(f'{name}: then the book', in_library(page))
+        page.locator('.book-card').first.tap()
+        page.wait_for_selector('#reader-view[data-ready]')
+        ok(f'{name}: reopened', in_book(page))
+        # ---- on-screen arrow, tapped twice in a row ----
+        page.keyboard.press('ArrowRight')
+        page.evaluate("() => { const b = document.getElementById('back-btn'); b.click(); b.click() }")
+        ok(f'{name}: double-tapping the arrow stays in the app', in_library(page))
+        saved = page.evaluate("""() => new Promise(res => { const q = indexedDB.open('everyread')
+            q.onsuccess = () => { const r = q.result.transaction('state').objectStore('state').getAll()
+                r.onsuccess = () => { q.result.close(); res(r.result[0].fraction) } } })""")
+        ok(f'{name}: and the position is saved', saved > 0.2, f'{saved:.3f}')
+        ctx.close()
+
+    # ---- Back while the book is still loading ----
+    ctx, page = launch()
+    page.keyboard.press('Escape')
+    in_library(page)
+    page.evaluate("""() => new Promise(res => {
+        const v = document.getElementById('reader-view')
+        new MutationObserver((_, o) => { if (!v.hidden) { o.disconnect()
+            document.getElementById('back-btn').click(); res() } }).observe(v, { attributes: true })
+        document.querySelector('.book-card').click() })""")
+    page.wait_for_timeout(1500)
+    ok('closing a book that is still loading', in_library(page)
+       and page.locator('#reader-container > *').count() == 0)
+    page.locator('.book-card').first.tap()
+    page.wait_for_selector('#reader-view[data-ready]')
+    ok('and it opens again', in_book(page))
+    ctx.close()
+    browser.close()
+    print(f'BACK: {len(PASS) - pass_before} checks passed')
+
+def awake(p):
+    """The screen stays on while reading, and only then."""
+    print('\n[awake] screen stays on')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    FAKE = """window.locks = 0; window.asked = 0; window.refuse = false
+        Object.defineProperty(navigator, 'wakeLock', { value: { request: async () => {
+            asked++
+            if (refuse) throw new DOMException('no', 'NotAllowedError')
+            locks++
+            const l = new EventTarget()
+            l.release = async () => { if (l.done) return; l.done = true; locks--; l.dispatchEvent(new Event('release')) }
+            window.lastLock = l
+            return l } } })"""
+    ctx = browser.new_context(**p.devices['Pixel 7'], locale='en-US')
+    ctx.add_init_script("localStorage.setItem('everyread-guide-seen', '1')")
+    ctx.add_init_script(FAKE)
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.clock.install()
+    page.goto(BASE, wait_until='networkidle')
+    page.set_input_files('#file-input', EPUB)
+    page.wait_for_selector('.book-card')
+    locks = lambda: (page.wait_for_timeout(150), page.evaluate('locks'))[1]
+    ok('library: the phone decides', locks() == 0)
+    page.locator('.book-card').first.tap()
+    page.wait_for_selector('#reader-view[data-ready]')
+    page.wait_for_timeout(1500) # page count done
+    ok('an open book keeps the screen on', locks() == 1)
+    page.clock.fast_forward('09:00')
+    ok('still on after 9 minutes on one page', locks() == 1)
+    page.touchscreen.tap(390, 420) # inside the book page
+    page.wait_for_timeout(500)
+    page.clock.fast_forward('09:00')
+    ok('a page turn starts the wait over', locks() == 1)
+    page.clock.fast_forward('01:30')
+    ok('10 minutes without a touch: the phone decides again', locks() == 0)
+    page.touchscreen.tap(206, 420)
+    ok('a tap keeps it on again', locks() == 1)
+    # hidden: the system takes the lock away; coming back asks for a new one
+    page.evaluate("""() => { lastLock.release()
+        document.dispatchEvent(new Event('visibilitychange')) }""")
+    ok('returning to the app keeps it on again', locks() == 1)
+    page.evaluate('() => { refuse = true; lastLock.release() }')
+    asked = page.evaluate('asked')
+    page.touchscreen.tap(390, 420)
+    page.wait_for_timeout(500)
+    ok('a refusal is harmless', locks() == 0 and page.evaluate('asked') > asked and not errors, str(errors[:1]))
+    page.evaluate('() => { refuse = false }')
+    page.touchscreen.tap(390, 420)
+    page.wait_for_timeout(500)
+    ok('and it tries again later', locks() == 1)
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#library-view:not([hidden])')
+    ok('closing the book lets go', locks() == 0)
+    ctx.close()
+    browser.close()
+    print(f'AWAKE: {len(PASS) - pass_before} checks passed')
+
+
 def main():
     global pass_before
     journeys = [desktop, mobile, upgrade, duplicates, sync, intake, resume,
-                language, storage, turning, typography, pages]
+                language, storage, turning, typography, pages, back, awake]
     wanted = sys.argv[2:]
     unknown = set(wanted) - {j.__name__ for j in journeys}
     if unknown:

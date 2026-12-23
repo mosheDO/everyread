@@ -8,6 +8,8 @@ import { initLibrary, render, importFiles, showAppToast } from './library.js'
 import { requestToken, getUserEmail } from './drive.js'
 import { backupToDrive, restoreFromDrive } from './sync.js'
 import * as googleConfig from './config.js'
+import { handleBack } from './back.js'
+import { createWakeLock } from './wake-lock.js'
 import { FONTS, loadFont } from './fonts.js'
 import { isPremium } from './premium.js'
 import { t, tf, LANGUAGES, uiLang, setUiLang, applyUiLang, fmtDate, fmtDateTime } from './i18n.js'
@@ -177,6 +179,8 @@ function markActiveThemeButton() {
 
 // ---------- state ----------
 let engine = null
+let openSession = 0 // changes whenever a book opens or closes
+let closing = false
 let activeBook = null
 let activeBookId = null
 let pendingPatch = null
@@ -196,31 +200,25 @@ let refreshReadingTime = null // redraws the reading-time row (set by openBook)
 // ---------- library <-> reader ----------
 
 initLibrary({ onOpen: openBook })
-backBtn.addEventListener('click', requestCloseBook)
+backBtn.addEventListener('click', () => doCloseBook())
 
-// ---------- Android back-button navigation ----------
-// Opening a book pushes a history entry, so the hardware/gesture back
-// closes UI layers first and returns to the library instead of exiting.
-window.addEventListener('popstate', e => {
-  if (readerView.hidden) return
-  // a sheet or popup is open: back just closes it, staying in the book
-  if (!pageGuide.hidden || !readerSheet.hidden || !dictPop.hidden || !footnotePop.hidden) {
-    closePageGuide()
-    closeSheet()
-    closeDictPop()
-    closeFootnotePop()
-    history.pushState({ everyread: 'reader' }, '')
-    return
-  }
-  if (e.state?.everyread !== 'reader') doCloseBook()
-})
+// ---------- Back (phone button, on-screen arrow, Escape) ----------
 
-/** UI-initiated close (back arrow / Escape): go through the history stack
- *  so the entry count stays consistent; popstate performs the close. */
-function requestCloseBook() {
-  if (!readerView.hidden) history.back()
-  else doCloseBook()
+const wakeLock = createWakeLock({ busy: () => ttsPlaying })
+
+/** Close the topmost open thing; the book itself comes last. */
+function closeTopLayer() {
+  if (!pageGuide.hidden) closePageGuide()
+  else if (!dictPop.hidden) closeDictPop()
+  else if (!footnotePop.hidden) closeFootnotePop()
+  else if (!readerSheet.hidden) closeSheet()
+  else if (!syncModal.hidden) closeSyncModal()
+  else if (!readerView.hidden) doCloseBook()
 }
+const syncBack = handleBack({
+  onBack: closeTopLayer,
+  isOpen: () => !readerView.hidden || !syncModal.hidden,
+})
 
 async function pickEngine(file, format) {
   if (format === 'pdf') {
@@ -245,16 +243,19 @@ async function openBook(id) {
   if (!file) return showAppToast(t('file_missing'))
   const state = await db.getState(id)
 
+  // Back can close the book while it is still loading
+  const session = ++openSession
   libraryView.hidden = true
   readerView.hidden = false
   readerView.classList.add('immersive') // the bars would cover the first lines
-  // one history entry per book-open: Android back returns here, not out
-  history.pushState({ everyread: 'reader' }, '')
+  syncBack()
+  wakeLock.start()
   readerTitle.textContent = book.title
   setReadouts(null, state?.fraction)
   slider.value = Math.round((state?.fraction ?? 0) * 1000)
 
   const factory = await pickEngine(file, book.format)
+  if (session !== openSession) return
 
   // progress writes are debounced while reading and flushed on close,
   // so the last position is never lost or delayed
@@ -301,6 +302,7 @@ async function openBook(id) {
 
   let pageCounts = state?.pageCounts ?? null // per layout; see foliate-engine.js
   const onPosition = d => {
+    wakeLock.active()
     tickReading()
     lastLabel = d.label ?? null
     lastFraction = d.fraction ?? 0
@@ -318,7 +320,7 @@ async function openBook(id) {
   bookmarkBtn.hidden = false
   listenBtn.hidden = !reflowable
 
-  engine = await factory({
+  const opened = await factory({
     container: readerContainer,
     file,
     theme: theme().content,
@@ -331,6 +333,7 @@ async function openBook(id) {
     lineHeight: lineHeight(),
     onRelocate: onPosition,
     onPage: d => {
+      wakeLock.active()
       tickReading()
       lastLabel = d.label ?? null
       lastFraction = d.fraction ?? 0
@@ -341,6 +344,7 @@ async function openBook(id) {
       refreshBookmarkIcon()
     },
     onProgress: d => {
+      wakeLock.active()
       tickReading()
       lastLabel = d.label ?? null
       lastFraction = d.fraction ?? 0
@@ -356,6 +360,7 @@ async function openBook(id) {
     onKeydown: onReaderKeydown,
     // v0.3: selection → bar; overlay ready → redraw annotations; tap → list
     onSelection: sel => {
+      wakeLock.active()
       currentSelection = sel
       if (!sel) return hideSelectionBar()
       selectionText.textContent =
@@ -381,6 +386,8 @@ async function openBook(id) {
     },
     onFootnote: showFootnotePop,
   })
+  if (session !== openSession) return opened.destroy()
+  engine = opened
   activeBook = book
   activeBookId = id
   buildTOC()
@@ -400,6 +407,13 @@ async function openBook(id) {
 }
 
 async function doCloseBook() {
+  if (closing || readerView.hidden) return
+  closing = true
+  openSession++
+  try { await closeBook() } finally { closing = false }
+}
+
+async function closeBook() {
   // let a page turn in progress finish, so its position is the one saved
   try {
     await engine?.settle?.()
@@ -448,12 +462,17 @@ async function doCloseBook() {
   readerContainer.innerHTML = ''
   readerView.hidden = true
   libraryView.hidden = false
+  wakeLock.stop()
+  syncBack()
   await render() // refresh progress bars
 }
 
 // ---------- immersive mode ----------
 
-function toggleImmersive() { readerView.classList.toggle('immersive') }
+function toggleImmersive() {
+  wakeLock.active()
+  readerView.classList.toggle('immersive')
+}
 /** The reader turned a page: back to reading, uncover the text. */
 function hideBars() { if (readerSheet.hidden) readerView.classList.add('immersive') }
 
@@ -497,8 +516,9 @@ document.getElementById('guide-open').addEventListener('click', openPageGuide)
 document.addEventListener('keydown', onReaderKeydown)
 function onReaderKeydown(e) {
   if (readerView.hidden || !engine) return
+  wakeLock.active() // keys pressed inside the book arrive only here
   if (!pageGuide.hidden) {
-    if (e.key === 'Escape') closePageGuide()
+    if (e.key === 'Escape') { e.preventDefault(); closePageGuide() }
     return // the guide covers the page: don't turn it underneath
   }
   if (['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', ' '].includes(e.key)) hideBars()
@@ -510,8 +530,8 @@ function onReaderKeydown(e) {
     case 'PageDown': case ' ': engine.next(); e.preventDefault(); break
     case 'Tab': readerView.classList.remove('immersive'); break // controls within reach
     case 'Escape':
-      if (!readerSheet.hidden) closeSheet()
-      else requestCloseBook()
+      e.preventDefault() // or the browser would report it as a Back as well
+      closeTopLayer()
       break
   }
 }
@@ -1219,10 +1239,15 @@ const syncLastEl = document.getElementById('sync-last')
 
 syncBtn.addEventListener('click', () => {
   syncModal.hidden = false
+  syncBack()
   refreshSyncUI()
 })
-syncCloseBtn.addEventListener('click', () => { syncModal.hidden = true })
-syncModal.addEventListener('click', e => { if (e.target === syncModal) syncModal.hidden = true })
+function closeSyncModal() {
+  syncModal.hidden = true
+  syncBack()
+}
+syncCloseBtn.addEventListener('click', closeSyncModal)
+syncModal.addEventListener('click', e => { if (e.target === syncModal) closeSyncModal() })
 
 function refreshSyncUI() {
   const { isGoogleConfigured } = googleConfig
