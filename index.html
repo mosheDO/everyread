@@ -69,7 +69,7 @@
       <div id="seek-bar">
         <input id="progress-slider" type="range" dir="ltr" min="0" max="1000" value="0" step="1"
                aria-label="Reading position" data-i18n-aria="reading_position" />
-        <span id="seek-label"></span>
+        <button id="seek-label" type="button" title="Go to page" data-i18n-title="go_to_page"></button>
       </div>
 
       <!-- text-selection bar: save highlights & quotes -->
@@ -125,7 +125,17 @@
           <button data-tab="bookmarks" data-i18n="tab_marks">Marks</button>
           <button data-tab="settings">Aa</button>
         </nav>
-        <div id="sheet-tab-toc" class="sheet-panel"><div id="toc-wrap"></div></div>
+        <div id="sheet-tab-toc" class="sheet-panel">
+          <form id="goto-form" novalidate>
+            <label for="goto-input" id="goto-label"></label>
+            <span dir="ltr">
+              <input id="goto-input" type="text" inputmode="numeric" enterkeyhint="go" maxlength="6" autocomplete="off" />
+              <span id="goto-total"></span>
+            </span>
+            <button type="submit" class="btn small primary" data-i18n="go">Go</button>
+          </form>
+          <div id="toc-wrap"></div>
+        </div>
         <div id="sheet-tab-search" class="sheet-panel" hidden>
           <form id="search-form">
             <input id="search-input" type="search" placeholder="Search in book…"
