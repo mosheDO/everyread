@@ -65,7 +65,7 @@ async function requestToken(interactive = true) {
       error_callback: () =>
         reject(Object.assign(new Error(t('err_google_popup')), { popup: true })),
     })
-    client.request()
+    client.requestAccessToken()
   })
 }
 
@@ -125,7 +125,8 @@ export async function listChildren(token, folderId) {
  *  Returns the file id. */
 export async function uploadFile(token, name, mime, blob, { parentId, existingId } = {}) {
   const boundary = 'everyread' + Date.now()
-  const meta = JSON.stringify({ name, ...(parentId ? { parents: [parentId] } : {}) })
+  // Drive rejects `parents` in an update: the file stays where it is
+  const meta = JSON.stringify({ name, ...(parentId && !existingId ? { parents: [parentId] } : {}) })
   const head = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n`
     + `--${boundary}\r\nContent-Type: ${mime}\r\n\r\n`
   const tail = `\r\n--${boundary}--`
