@@ -493,6 +493,14 @@ foliate-view::part(head) { background: transparent; }
   font-size: 14px;
 }
 #update-toast[hidden], #dup-toast[hidden] { display: none; }
+#sync-pill {
+  position: fixed; left: 50%; bottom: calc(24px + var(--safe-bottom)); z-index: 39;
+  transform: translateX(-50%); display: flex; align-items: center; gap: 4px;
+  padding: 6px; border-radius: 12px; white-space: nowrap;
+  background: var(--bg2); border: 1px solid rgba(128,128,128,.25);
+  box-shadow: 0 8px 32px rgba(0,0,0,.45);
+}
+#sync-pill[hidden] { display: none; }
 
 /* ---------- Drive sync modal ---------- */
 #sync-modal, #remove-modal {

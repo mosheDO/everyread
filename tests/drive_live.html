@@ -1,0 +1,89 @@
+<!doctype html>
+<!-- Checks src/drive.js against the real Google Drive (the e2e suite uses a fake).
+     Development only, never built. Works in its own "Everyread test" folder.
+       VITE_GOOGLE_CLIENT_ID=... npm run dev
+       http://localhost:5173/everyread/tests/drive_live.html -->
+<meta charset="utf-8">
+<title>Everyread: real Drive check</title>
+<style>body { font: 18px/1.6 system-ui; max-width: 40em; margin: 2em auto; padding: 0 1em }</style>
+<h1>Real Google Drive check</h1>
+<p>Creates a folder named “Everyread test” in your Drive, tries every operation
+the app uses, and moves the folder to the trash. Your real backup is not touched.</p>
+<button id="run">Sign in and run</button>
+<ol id="steps"></ol>
+<h2 id="result"></h2>
+<script type="module">
+import * as drive from '../src/drive.js'
+
+const FOLDER = 'Everyread test'
+const steps = document.getElementById('steps')
+const result = document.getElementById('result')
+const run = document.getElementById('run')
+drive.preloadGis()
+
+async function step(name, fn) {
+  const li = document.createElement('li')
+  li.textContent = `… ${name}`
+  steps.append(li)
+  try {
+    const value = await fn()
+    li.textContent = `✅ ${name}`
+    return value
+  } catch (e) {
+    li.textContent = `❌ ${name}: ${e?.message ?? e}`
+    throw e
+  }
+}
+const check = (condition, message) => { if (!condition) throw new Error(message) }
+const same = async (blob, bytes) => {
+  const got = new Uint8Array(await blob.arrayBuffer())
+  return got.length === bytes.length && got.every((b, i) => b === bytes[i])
+}
+const random = n => crypto.getRandomValues(new Uint8Array(n))
+
+run.onclick = async () => {
+  run.disabled = true
+  steps.replaceChildren()
+  result.textContent = ''
+  let folder = null
+  try {
+    await step('Sign in, with the Drive permission', () => drive.ensureToken())
+    await step('Read the account', async () => check(await drive.getUserEmail(), 'no email'))
+    folder = await step('Create a folder', () => drive.ensureFolder(FOLDER))
+    await step('Find the same folder again', async () =>
+      check(await drive.ensureFolder(FOLDER) === folder, 'a second folder was created'))
+    const sub = await step('Create a folder inside it', () => drive.ensureFolder('books', folder))
+    const book = random(60000), first = random(500), second = random(900)
+    const bookId = await step('Upload a binary file', () =>
+      drive.uploadFile('book.epub', 'application/epub+zip', new Blob([book]), { parentId: sub }))
+    const id = await step('Upload a second file', () =>
+      drive.uploadFile('library.json', 'application/json', new Blob([first]), { parentId: folder }))
+    await step('Update that file (what every later backup does)', async () => {
+      const updated = await drive.uploadFile('library.json', 'application/json',
+        new Blob([second]), { parentId: folder, existingId: id })
+      check(updated === id, 'a new file was created')
+    })
+    await step('List both folders', async () => {
+      const names = (await drive.listChildren(folder)).map(f => f.name).sort().join()
+      check(names === 'books,library.json', `found ${names}`)
+      const [file, ...more] = await drive.listChildren(sub)
+      check(file?.id === bookId && !more.length, 'unexpected book files')
+    })
+    await step('Download the book: identical', async () =>
+      check(await same(await drive.downloadFile(bookId), book), 'bytes differ'))
+    await step('Download the updated file: the new content', async () =>
+      check(await same(await drive.downloadFile(id), second), 'bytes differ'))
+    await step('Move a file to the trash', async () => {
+      await drive.trashFile(bookId)
+      check(!(await drive.listChildren(sub)).length, 'it is still listed')
+    })
+    result.textContent = '✅ All steps passed'
+  } catch {
+    result.textContent = '❌ Failed: see the step above'
+  }
+  if (folder) await step('Clean up', () => drive.trashFile(folder)).catch(() => {
+    result.textContent = '❌ Clean-up failed: see the step above'
+  })
+  run.disabled = false
+}
+</script>

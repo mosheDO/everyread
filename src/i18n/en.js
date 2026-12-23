@@ -119,6 +119,12 @@ export default {
     restored: n => `Restored ${books(n)} ✓`,
     restore_failed: msg => `Restore failed: ${msg}`,
     last_sync: when => `Last sync: ${when}`,
+    sync_auto_note: 'Your reading position, highlights and bookmarks sync by themselves when you close a book or leave the app. When Google’s sign-in runs out, tap “Tap to sync”. To get books from another device, use Restore.',
+    tap_to_sync: 'Tap to sync',
+    syncing: 'Syncing…',
+    synced: 'Synced ✓',
+    synced_position: 'Moved to where you stopped on your other device',
+    sync_failed: msg => `Sync failed: ${msg}`,
     remove_title: 'Remove book',
     remove_explain: 'If you have backed it up, removing it from this device only keeps the copy in Drive, and you can restore it later. A copy removed from Drive stays in Drive’s trash for 30 days.',
     remove_local: 'This device only',
@@ -132,6 +138,8 @@ export default {
     err_backup_format: 'Unsupported backup format',
     err_google_load: 'Failed to load Google sign-in',
     err_google_popup: 'The Google window was closed or blocked',
+    err_google_scope: 'Everyread needs the Drive permission. Sign in again and tick the Google Drive box',
+    err_google_expired: 'The Google sign-in expired. Try again to continue where it stopped',
     err_google_config: 'Google sign-in is not configured',
 
     // app updates
