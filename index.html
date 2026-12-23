@@ -228,6 +228,21 @@
       </div>
     </div>
 
+    <!-- removing a book while signed in to Drive -->
+    <div id="remove-modal" hidden>
+      <div class="sync-card" role="dialog" aria-modal="true" aria-labelledby="remove-heading">
+        <h3 id="remove-heading" data-i18n="remove_title">Remove book</h3>
+        <p id="remove-title" class="sync-email" dir="auto"></p>
+        <p class="sync-sub" data-i18n="remove_explain">If you have backed it up, removing it from this device only keeps the copy in Drive, and you can restore it later. A copy removed from Drive stays in Drive’s trash for 30 days.</p>
+        <div class="sync-actions">
+          <button id="remove-local" class="btn primary" data-i18n="remove_local">This device only</button>
+          <button id="remove-both" class="btn" data-i18n="remove_both">Device and Drive</button>
+        </div>
+        <button id="remove-cancel" class="btn small" data-i18n="cancel">Cancel</button>
+        <p id="remove-status" class="sync-status"></p>
+      </div>
+    </div>
+
     <!-- update toast: shown when a new build is waiting behind the service worker -->
     <div id="update-toast" hidden>
       <span data-i18n="update_ready">New version ready</span>

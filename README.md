@@ -104,6 +104,9 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   the book files plus a snapshot of positions, highlights, bookmarks and
   reading stats. Sign in on any other device and **Restore from Drive**
   rebuilds the library (content-hash dedupe means nothing ever duplicates).
+  Removing a book while signed in asks whether to remove it from this device
+  only (it stays in the backup) or from Drive too (its file goes to Drive's
+  trash). A device that still has the book uploads it again at its next backup.
   Client-only: the app talks straight to Drive (`drive.file` scope — it can
   only touch files it created); nothing is stored on any server of ours.
   Needs a Google OAuth client ID — see *Deploy & sync setup* below.
@@ -141,16 +144,22 @@ users (the e2e suite stubs Google, so CI works without this):
 1. [Google Cloud Console](https://console.cloud.google.com) → create a project
 2. Enable the **Google Drive API** for it
 3. Configure the **OAuth consent screen** (External; add yourself as a test
-   user while in testing mode)
+   user) with the scopes `drive.file`, `userinfo.email` and `userinfo.profile`
 4. Create an **OAuth Client ID** (Web application) with authorized JavaScript
-   origins: your dev URLs and the deployed origin
-5. Put the client ID in a `.env` file at the repo root:
-   `VITE_GOOGLE_CLIENT_ID=...` (public by design — it's a front-end client,
-   no secret). The sync button then appears in the library toolbar.
+   origins, without a path: `http://localhost:5173` and
+   `https://moshedo.github.io`
+5. **Live site**: add the client ID as a repository *variable* named
+   `VITE_GOOGLE_CLIENT_ID` (Settings → Secrets and variables → Actions →
+   Variables), then re-run the deploy. **Locally**: put
+   `VITE_GOOGLE_CLIENT_ID=...` in `.env`. The ID is public by design; the
+   client secret is not used.
+6. When it works, **publish** the consent screen (Audience → Publish app).
+   Until then only the listed test users can sign in. Everyone uses their own
+   Google account and their own Drive.
 
 ## Testing
 
-End-to-end browser suite — **266 checks, fourteen journeys**:
+End-to-end browser suite — **276 checks, fourteen journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -169,7 +178,8 @@ End-to-end browser suite — **266 checks, fourteen journeys**:
   different filename) is skipped with a notice; different files import
 - *sync*: a stubbed Google sign-in + fake in-memory Drive prove the full
   round-trip — back up the library, wipe the device, restore it with
-  reading positions intact
+  reading positions intact; removing a book from the device only or from
+  Drive too, and what happens when Drive fails
 - *intake*: an Android-style share POST is caught by the service worker,
   the book imports, and cache/URL are cleaned; a desktop file-handler
   launch (via a patched native launchQueue) imports its book too
