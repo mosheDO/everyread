@@ -82,8 +82,11 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
 - **Relaunch where you left off**: reading positions are saved by exact text
   anchor (CFI), flushed the instant the app is hidden (no lost last page turn),
   and restored to the same spot on any device. On Android, the **back button**
-  behaves like a native app: closes the menu sheet, then returns to the
-  library — only back *at* the library exits.
+  behaves like a native app: closes the menu or popup, then the book — only
+  back *at* the library exits (`src/back.js` explains why this takes both
+  `CloseWatcher` and a history entry).
+- **Screen stays on while reading** (where the browser supports the Screen Wake
+  Lock API); after 10 minutes without a touch the device's own timeout applies.
 - **Hebrew & English interface**: follows the browser language, with a manual
   switch in the library bar and the Aa tab (remembered). Hebrew flips the whole
   shell to right-to-left; each book keeps its own direction. To add a language,
@@ -147,7 +150,7 @@ users (the e2e suite stubs Google, so CI works without this):
 
 ## Testing
 
-End-to-end browser suite — **236 checks, twelve journeys**:
+End-to-end browser suite — **266 checks, fourteen journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -190,6 +193,11 @@ End-to-end browser suite — **236 checks, twelve journeys**:
 - *pages*: page numbers run 1 to N in steps of 1 through whole books (English,
   Hebrew, large type), survive bar taps, rotation and reopening, and are counted
   without slowing page turns in a 60-chapter book
+- *back*: Back closes one layer at a time and never leaves the app from inside a
+  book — also right after launch with no touch, without `CloseWatcher`, on a
+  double-tapped arrow, and while a book is still loading
+- *awake*: the screen lock is held while reading and released when idle, closed
+  or refused
 
 `node tests/check_i18n.mjs` (also run in CI) verifies that every language has
 the same keys and that every key used in the app exists.
@@ -217,6 +225,8 @@ index.html
     │                            immersive mode, progress, keyboard nav
     ├── db.js                    IndexedDB (books/files/state) — on-device only
     ├── filestore.js             book files in OPFS
+    ├── back.js                  Back button (phone, arrow, Escape)
+    ├── wake-lock.js             keeps the screen on while reading
     ├── fonts.js                 bundled reading fonts (Fontsource, OFL)
     ├── i18n.js, i18n/           UI strings per language + shell direction
     ├── library.js               library grid, import (click + drag&drop), delete
