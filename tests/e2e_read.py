@@ -778,7 +778,7 @@ def duplicates(p):
 # ---------------------------------------------------------------- run 5: drive sync
 GIS_STUB_JS = """
 window.google = { accounts: { oauth2: { initTokenClient(opts) {
-  return { request() { setTimeout(() => window.__popupClosed
+  return { requestAccessToken() { setTimeout(() => window.__popupClosed
     ? opts.error_callback({ type: 'popup_closed' })
     : opts.callback({ access_token: 'TEST-TOKEN', expires_in: 3599 }), 10) } }
 } } } };
@@ -854,6 +854,9 @@ def _drive_route(route, fake):
                     body = body[:-2]
                 content = body
         existing = path.split('/files/')[1].split('?')[0] if '/files/' in path else None
+        if existing and 'parents' in meta: # as the real API does
+            return route.fulfill(status=403, content_type='application/json', body=_json.dumps(
+                {'error': {'message': 'The parents field is not directly writable in update requests.'}}))
         if existing and existing in fake.files:
             fid = existing
             fake.files[existing]['content'] = content
