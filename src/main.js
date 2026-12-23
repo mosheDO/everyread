@@ -5,8 +5,8 @@ import './styles.css'
 import { registerSW } from 'virtual:pwa-register'
 import * as db from './db.js'
 import { initLibrary, render, importFiles, showAppToast } from './library.js'
-import { requestToken, getUserEmail } from './drive.js'
-import { backupToDrive, restoreFromDrive } from './sync.js'
+import { ensureToken, forgetToken, getUserEmail } from './drive.js'
+import { backupToDrive, restoreFromDrive, deleteFromDrive } from './sync.js'
 import * as googleConfig from './config.js'
 import { handleBack } from './back.js'
 import { createWakeLock } from './wake-lock.js'
@@ -199,7 +199,7 @@ let refreshReadingTime = null // redraws the reading-time row (set by openBook)
 
 // ---------- library <-> reader ----------
 
-initLibrary({ onOpen: openBook })
+initLibrary({ onOpen: openBook, onDelete: askRemoveBook })
 backBtn.addEventListener('click', () => doCloseBook())
 
 // ---------- Back (phone button, on-screen arrow, Escape) ----------
@@ -213,11 +213,12 @@ function closeTopLayer() {
   else if (!footnotePop.hidden) closeFootnotePop()
   else if (!readerSheet.hidden) closeSheet()
   else if (!syncModal.hidden) closeSyncModal()
+  else if (!removeModal.hidden) closeRemoveModal()
   else if (!readerView.hidden) doCloseBook()
 }
 const syncBack = handleBack({
   onBack: closeTopLayer,
-  isOpen: () => !readerView.hidden || !syncModal.hidden,
+  isOpen: () => !readerView.hidden || !syncModal.hidden || !removeModal.hidden,
 })
 
 async function pickEngine(file, format) {
@@ -1264,12 +1265,6 @@ function refreshSyncUI() {
   refreshLastSync()
 }
 
-// silent refresh while the user has a live Google session; interactive otherwise
-const ensureToken = async () => {
-  try { return await requestToken(false) }
-  catch { return await requestToken(true) }
-}
-
 syncSigninBtn.addEventListener('click', async () => {
   syncStatusEl.textContent = t('signing_in')
   try {
@@ -1284,6 +1279,7 @@ syncSigninBtn.addEventListener('click', async () => {
 
 syncSignoutBtn.addEventListener('click', () => {
   localStorage.removeItem('everyread-drive-email')
+  forgetToken()
   refreshSyncUI()
 })
 
@@ -1320,6 +1316,62 @@ function refreshLastSync() {
   const last = localStorage.getItem('everyread-last-sync')
   syncLastEl.textContent = last ? tf('last_sync', fmtDateTime(+last)) : ''
 }
+
+// ---------- removing a book (this device, or Drive as well) ----------
+const removeModal = document.getElementById('remove-modal')
+const removeTitle = document.getElementById('remove-title')
+const removeLocalBtn = document.getElementById('remove-local')
+const removeBothBtn = document.getElementById('remove-both')
+const removeStatus = document.getElementById('remove-status')
+let removing = null // the book the window is asking about
+
+async function askRemoveBook(id) {
+  const signedIn = googleConfig.isGoogleConfigured() && localStorage.getItem('everyread-drive-email')
+  if (!signedIn) {
+    if (confirm(t('confirm_remove_book'))) await removeLocally(id)
+    return
+  }
+  const book = await db.getBook(id)
+  if (!book) return
+  removing = book
+  removeTitle.textContent = book.title
+  removeStatus.textContent = ''
+  removeLocalBtn.disabled = removeBothBtn.disabled = false
+  removeModal.hidden = false
+  syncBack()
+}
+function closeRemoveModal() {
+  removing = null
+  removeModal.hidden = true
+  syncBack()
+}
+async function removeLocally(id) {
+  await db.deleteBook(id)
+  await render()
+}
+document.getElementById('remove-cancel').addEventListener('click', closeRemoveModal)
+removeModal.addEventListener('click', e => { if (e.target === removeModal) closeRemoveModal() })
+
+removeLocalBtn.addEventListener('click', async () => {
+  const { id } = removing
+  closeRemoveModal()
+  await removeLocally(id)
+})
+
+// Drive first: if that fails the book is still here, to try again
+removeBothBtn.addEventListener('click', async () => {
+  const book = removing
+  removeLocalBtn.disabled = removeBothBtn.disabled = true
+  removeStatus.textContent = t('removing_from_drive')
+  try {
+    await deleteFromDrive(await ensureToken(), book.sha256)
+    await removeLocally(book.id)
+  } catch (e) {
+    showAppToast(tf('remove_drive_failed', e?.message ?? e))
+  }
+  // it may have been closed meanwhile, and be asking about another book
+  if (removing === book) closeRemoveModal()
+})
 
 // ---------- reading streak display ----------
 const statsRow = document.getElementById('stats-streak')

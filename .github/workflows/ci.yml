@@ -83,6 +83,9 @@ jobs:
         run: |
           npm ci
           npm run build
+        env:
+          # public OAuth client ID (repository variable); unset = sync stays off
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
 
       - uses: actions/configure-pages@v5
 

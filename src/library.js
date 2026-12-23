@@ -20,7 +20,7 @@ const FORMAT_COLORS = {
 
 let openHandler = null
 
-export function initLibrary({ onOpen }) {
+export function initLibrary({ onOpen, onDelete }) {
   openHandler = onOpen
   fileInput.addEventListener('change', async () => {
     await importFiles(fileInput.files)
@@ -50,12 +50,7 @@ export function initLibrary({ onOpen }) {
     const del = e.target.closest('.card-delete')
     const card = e.target.closest('.book-card')
     if (!card) return
-    if (del) {
-      if (confirm(t('confirm_remove_book'))) {
-        db.deleteBook(card.dataset.id).then(render)
-      }
-      return
-    }
+    if (del) return onDelete(card.dataset.id)
     onOpen(card.dataset.id)
   })
 }

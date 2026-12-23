@@ -8,7 +8,7 @@
 //     books/{sha}.{format} — the book files themselves
 
 import * as db from './db.js'
-import { ensureFolder, findFile, listChildren, uploadFile, downloadFile } from './drive.js'
+import { ensureFolder, findFile, listChildren, uploadFile, downloadFile, trashFile } from './drive.js'
 import { importFiles } from './library.js'
 import { t } from './i18n.js'
 
@@ -38,15 +38,48 @@ async function snapshotLocal() {
   return snap
 }
 
-/** Back the library up to Drive. Returns the number of books included. */
+/** The backup as it is in Drive: folder ids, book files and snapshot (null
+ *  when there is none). Null without an Everyread folder. Throws on a snapshot
+ *  this version can't read, so that nobody overwrites it. */
+async function readRemote(token) {
+  const root = await findFile(token, FOLDER)
+  if (!root) return null
+  const rootFiles = await listChildren(token, root.id)
+  const libId = rootFiles.find(f => f.name === LIBRARY_FILE)?.id
+  const booksDir = rootFiles.find(f => f.name === BOOKS_DIR)?.id
+  let snap = null
+  if (libId) {
+    snap = JSON.parse(await (await downloadFile(token, libId)).text())
+    if (snap?.version !== 1) throw new Error(t('err_backup_format'))
+  }
+  return { rootId: root.id, libId, snap,
+    bookFiles: booksDir ? await listChildren(token, booksDir) : [] }
+}
+
+const writeSnapshot = (token, snap, { rootId, libId }) =>
+  uploadFile(token, LIBRARY_FILE, 'application/json',
+    new Blob([JSON.stringify(snap)], { type: 'application/json' }),
+    { parentId: rootId, existingId: libId })
+
+/** The part of a snapshot about the books whose hash passes `keep`. */
+const filterSnapshot = (snap, keep) => ({
+  ...snap,
+  books: (snap.books ?? []).filter(b => keep(b.sha256)),
+  states: Object.fromEntries(Object.entries(snap.states ?? {}).filter(([sha]) => keep(sha))),
+  annotations: (snap.annotations ?? []).filter(a => keep(a.sha)),
+  bookmarks: (snap.bookmarks ?? []).filter(b => keep(b.sha)),
+})
+
+/** Back the library up to Drive. Books that are only in the backup (removed
+ *  from this device, or added on another one) stay in it. Returns the number
+ *  of this device's books included. */
 export async function backupToDrive(token, { onProgress } = {}) {
   const snap = await snapshotLocal()
   if (!snap.books.length) throw new Error(t('err_nothing_to_back_up'))
-  const root = await ensureFolder(token, FOLDER)
-  const booksDir = await ensureFolder(token, BOOKS_DIR, root)
-  const rootFiles = await listChildren(token, root)
-  const booksFiles = await listChildren(token, booksDir)
-  const remoteBooks = new Map(booksFiles.map(f => [f.name, f.id]))
+  const remote = await readRemote(token)
+  const rootId = remote?.rootId ?? await ensureFolder(token, FOLDER)
+  const booksDir = await ensureFolder(token, BOOKS_DIR, rootId)
+  const remoteBooks = new Set((remote?.bookFiles ?? []).map(f => f.name))
   let done = 0
   for (const b of snap.books) {
     onProgress?.({ done, total: snap.books.length, label: b.title })
@@ -60,28 +93,36 @@ export async function backupToDrive(token, { onProgress } = {}) {
     onProgress?.({ done, total: snap.books.length, label: b.title })
   }
   // the snapshot itself (books are immutable; only state ever changes)
-  const libJson = new Blob([JSON.stringify(snap)], { type: 'application/json' })
-  const existingId = rootFiles.find(f => f.name === LIBRARY_FILE)?.id
-  await uploadFile(token, LIBRARY_FILE, 'application/json', libJson,
-    { parentId: root, existingId })
+  const here = new Set(snap.books.map(b => b.sha256))
+  const others = filterSnapshot(remote?.snap ?? {}, sha => !here.has(sha))
+  await writeSnapshot(token, {
+    ...snap,
+    books: [...snap.books, ...others.books],
+    states: { ...others.states, ...snap.states },
+    annotations: [...snap.annotations, ...others.annotations],
+    bookmarks: [...snap.bookmarks, ...others.bookmarks],
+  }, { rootId, libId: remote?.libId })
   localStorage.setItem('everyread-last-sync', String(Date.now()))
   return snap.books.length
+}
+
+/** Remove one book from the backup: its file goes to Drive's trash, its entries
+ *  leave the snapshot. Does nothing when the book isn't backed up. */
+export async function deleteFromDrive(token, sha256) {
+  const remote = sha256 && await readRemote(token)
+  if (!remote) return
+  for (const f of remote.bookFiles)
+    if (f.name.startsWith(`${sha256}.`)) await trashFile(token, f.id)
+  if (remote.snap?.books?.some(b => b.sha256 === sha256))
+    await writeSnapshot(token, filterSnapshot(remote.snap, sha => sha !== sha256), remote)
 }
 
 /** Restore from Drive into the local library (books + positions +
  *  highlights + bookmarks). Returns the number of books imported. */
 export async function restoreFromDrive(token, { onProgress } = {}) {
-  const root = await findFile(token, FOLDER)
-  if (!root) throw new Error(t('err_no_backup'))
-  const rootFiles = await listChildren(token, root.id)
-  const libFile = rootFiles.find(f => f.name === LIBRARY_FILE)
-  const booksDir = rootFiles.find(f => f.name === BOOKS_DIR)
-  if (!libFile) throw new Error(t('err_no_backup'))
-  const snap = JSON.parse(await (await downloadFile(token, libFile.id)).text())
-  if (snap?.version !== 1) throw new Error(t('err_backup_format'))
-
-  const remoteBooks = new Map(
-    booksDir ? (await listChildren(token, booksDir.id)).map(f => [f.name, f]) : [])
+  const { snap, bookFiles } = await readRemote(token) ?? {}
+  if (!snap) throw new Error(t('err_no_backup'))
+  const remoteBooks = new Map(bookFiles.map(f => [f.name, f]))
   const localShas = new Set((await db.listBooks()).map(b => b.sha256))
   const files = []
   let done = 0

@@ -778,7 +778,9 @@ def duplicates(p):
 # ---------------------------------------------------------------- run 5: drive sync
 GIS_STUB_JS = """
 window.google = { accounts: { oauth2: { initTokenClient(opts) {
-  return { request() { setTimeout(() => opts.callback({ access_token: 'TEST-TOKEN' }), 10) } }
+  return { request() { setTimeout(() => window.__popupClosed
+    ? opts.error_callback({ type: 'popup_closed' })
+    : opts.callback({ access_token: 'TEST-TOKEN', expires_in: 3599 }), 10) } }
 } } } };
 """
 
@@ -786,6 +788,7 @@ class FakeDrive:
     """In-memory Drive: files by id, folders by parent."""
     def __init__(self):
         self.files, self.next_id = {}, 100
+        self.trash, self.broken = [], False
     def create(self, name, parent=None, is_folder=False, content=b'', mime=''):
         fid, self.next_id = str(self.next_id), self.next_id + 1
         self.files[fid] = {'name': name, 'parent': parent, 'is_folder': is_folder,
@@ -799,6 +802,16 @@ def _drive_route(route, fake):
     u = urlparse(req.url)
     q = parse_qs(u.query).get('q', [''])[0]
     path = u.path
+    if req.headers.get('authorization') != 'Bearer TEST-TOKEN':
+        return route.fulfill(status=401, content_type='application/json',
+                             body='{"error": {"message": "no credentials"}}')
+    if fake.broken:
+        return route.fulfill(status=500, content_type='application/json',
+                             body='{"error": {"message": "backend error"}}')
+    if req.method == 'PATCH' and path.startswith('/drive/v3/files/'):
+        assert _json.loads(req.post_data) == {'trashed': True}
+        fake.trash.append(fake.files.pop(path.split('/files/')[1])['name'])
+        return route.fulfill(status=200, content_type='application/json', body='{}')
     if path.startswith('/oauth2/'):
         return route.fulfill(status=200, content_type='application/json',
                              body='{"email": "reader@example.com"}')
@@ -934,6 +947,83 @@ def sync(p):
     width = page.locator('.book-card').filter(has_text='Everyread').first \
         .locator('.progress-fill').evaluate("el => parseFloat(getComputedStyle(el).width)")
     ok('restored books keep their reading position', width > 0, f'{width:.1f}px')
+
+    # ---- removing a book: this device only, or Drive as well ----
+    def remote():
+        return _json.loads(next(f for f in fake.files.values() if f['name'] == 'library.json')['content'])
+    def ask_remove():
+        card = page.locator('.book-card').filter(has_text='Everyread').first
+        card.hover()
+        card.locator('.card-delete').click()
+        page.wait_for_selector('#remove-modal:not([hidden])')
+    def sync_do(button, done):
+        page.click('#sync-btn')
+        page.click(button)
+        page.wait_for_function(
+            "t => document.querySelector('#sync-status').textContent.includes(t)", arg=done, timeout=30000)
+        page.click('#sync-close')
+    def cards(n):
+        page.wait_for_function("n => document.querySelectorAll('.book-card').length === n", arg=n)
+
+    ask_remove()
+    page.click('#remove-cancel')
+    ok('cancel keeps the book', not visible(page, '#remove-modal') and page.locator('.book-card').count() == 2)
+    ask_remove()
+    page.go_back()
+    page.wait_for_selector('#remove-modal', state='hidden')
+    ok('Back closes the remove window', page.locator('.book-card').count() == 2)
+
+    ask_remove()
+    page.click('#remove-local')
+    cards(1)
+    sync_do('#sync-backup', 'Backed up 1 book')
+    snap = remote()
+    ok('a book removed from this device only stays in the backup',
+       len(snap['books']) == 2 and epub_sha in snap['states'] and not fake.trash)
+    sync_do('#sync-restore', 'Restored 1 book')
+    ok('and can be restored', page.locator('.book-card').count() == 2)
+
+    fake.broken = True
+    ask_remove()
+    page.click('#remove-both')
+    page.wait_for_selector('#dup-toast:not([hidden])')
+    ok('Drive fails: the book is kept and the error shown',
+       'backend error' in page.locator('#dup-toast').inner_text()
+       and page.locator('.book-card').count() == 2 and not visible(page, '#remove-modal'))
+    fake.broken = False
+
+    ask_remove()
+    page.click('#remove-both')
+    cards(1)
+    snap = remote()
+    left = [f['name'] for f in fake.files.values() if f['name'].endswith(('.epub', '.pdf'))]
+    ok('device and Drive: the file is in the trash, its entries are gone',
+       fake.trash == [f'{epub_sha}.epub'] and epub_sha not in snap['states']
+       and epub_sha not in [b['sha256'] for b in snap['books']])
+    ok('the other book is untouched', len(snap['books']) == 1 and len(left) == 1 and left[0].endswith('.pdf'))
+
+    # an unreadable backup is never overwritten
+    lib = next(f for f in fake.files.values() if f['name'] == 'library.json')
+    good, lib['content'] = lib['content'], b'{"version": 99}'
+    sync_do('#sync-backup', 'Unsupported backup format')
+    ok('a backup from a newer version is not overwritten', lib['content'] == b'{"version": 99}')
+    lib['content'] = good
+
+    # signed out: the plain confirmation; and a closed Google window is reported
+    page.click('#sync-btn')
+    page.click('#sync-signout')
+    page.evaluate('() => { window.__popupClosed = true }')
+    page.click('#sync-signin')
+    page.wait_for_function(
+        "() => document.querySelector('#sync-status').textContent.includes('closed or blocked')")
+    ok('closing the Google window is reported', visible(page, '#sync-signed-out'))
+    page.click('#sync-close')
+    page.once('dialog', lambda d: d.accept())
+    page.locator('.book-card').first.hover()
+    page.locator('.card-delete').first.click()
+    cards(0)
+    ok('signed out: the simple confirmation, Drive untouched', len(fake.trash) == 1)
+
     ok('no page errors during the sync round-trip', errors == [], str(errors[:1]))
 
     browser.close()

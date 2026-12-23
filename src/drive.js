@@ -26,9 +26,26 @@ const loadGis = () => {
   return gisLoading
 }
 
+// the current access token, kept in memory only
+let cached = null // { token, expiresAt }
+
+/** Forget the token (sign-out, or Google no longer accepts it). */
+export const forgetToken = () => { cached = null }
+
+/** A usable access token: the current one, else a silent refresh while the
+ *  user has a live Google session, else the consent screen. */
+export async function ensureToken() {
+  if (cached && Date.now() < cached.expiresAt) return cached.token
+  try { return await requestToken(false) }
+  catch (e) {
+    if (e.popup) throw e // closed or blocked: don't open another one
+    return requestToken(true)
+  }
+}
+
 /** Promise-based access token via GIS. `interactive` shows the account
  *  chooser; otherwise silent re-consent while the user has a live session. */
-export async function requestToken(interactive = true) {
+async function requestToken(interactive = true) {
   const clientId = getClientId()
   if (!clientId) throw new Error(t('err_google_config'))
   await loadGis()
@@ -38,9 +55,15 @@ export async function requestToken(interactive = true) {
       scope: SCOPES,
       prompt: interactive ? 'consent' : '',
       callback: res => {
-        if (res?.error) reject(new Error(res.error))
-        else resolve(res.access_token)
+        if (res?.error) return reject(new Error(res.error))
+        // dropped a minute early, so it can't expire between check and use
+        cached = { token: res.access_token,
+          expiresAt: Date.now() + ((Number(res.expires_in) || 0) - 60) * 1000 }
+        resolve(res.access_token)
       },
+      // the window was closed or blocked: `callback` is never called then
+      error_callback: () =>
+        reject(Object.assign(new Error(t('err_google_popup')), { popup: true })),
     })
     client.request()
   })
@@ -51,6 +74,7 @@ async function driveFetch(url, { method = 'GET', headers = {}, body } = {}) {
     method, headers, body,
   })
   if (!res.ok) {
+    if (res.status === 401) forgetToken()
     let detail = ''
     try { detail = (await res.json())?.error?.message ?? '' } catch { /* not json */ }
     throw new Error(`Drive API ${res.status}: ${detail}`)
@@ -65,7 +89,8 @@ export async function findFile(token, name, parent = null) {
   let q = `name='${name}' and trashed=false`
   if (parent) q += ` and '${parent}' in parents`
   const res = await driveFetch(
-    `${API_ROOT}/files?q=${encodeURIComponent(q)}&fields=files(id,name,mimeType)&pageSize=1`)
+    `${API_ROOT}/files?q=${encodeURIComponent(q)}&fields=files(id,name,mimeType)&pageSize=1`,
+    { headers: authHeaders(token) })
   const { files } = await res.json()
   return files?.[0] ?? null
 }
@@ -90,7 +115,8 @@ export async function ensureFolder(token, name, parent = null) {
 export async function listChildren(token, folderId) {
   const q = `'${folderId}' in parents and trashed=false`
   const res = await driveFetch(
-    `${API_ROOT}/files?q=${encodeURIComponent(q)}&fields=files(id,name,size)&pageSize=1000`)
+    `${API_ROOT}/files?q=${encodeURIComponent(q)}&fields=files(id,name,size)&pageSize=1000`,
+    { headers: authHeaders(token) })
   const { files } = await res.json()
   return files ?? []
 }
@@ -114,6 +140,15 @@ export async function uploadFile(token, name, mime, blob, { parentId, existingId
   })
   const { id } = await res.json()
   return id
+}
+
+/** Move a file to Drive's trash (Google empties it after 30 days). */
+export async function trashFile(token, id) {
+  await driveFetch(`${API_ROOT}/files/${id}`, {
+    method: 'PATCH',
+    headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trashed: true }),
+  })
 }
 
 /** Download a file's content as a Blob. */

@@ -495,12 +495,12 @@ foliate-view::part(head) { background: transparent; }
 #update-toast[hidden], #dup-toast[hidden] { display: none; }
 
 /* ---------- Drive sync modal ---------- */
-#sync-modal {
+#sync-modal, #remove-modal {
   position: fixed; inset: 0; z-index: 46;
   display: flex; align-items: center; justify-content: center;
   background: rgba(0,0,0,.45);
 }
-#sync-modal[hidden] { display: none; }
+#sync-modal[hidden], #remove-modal[hidden] { display: none; }
 .sync-card {
   position: relative; width: min(92vw, 400px); max-height: 80vh; overflow-y: auto;
   background: var(--bg2); border-radius: 14px; padding: 20px 22px 16px;
