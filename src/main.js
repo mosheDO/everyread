@@ -33,6 +33,10 @@ const fontInc = document.getElementById('font-inc')
 const readerThemeRow = document.getElementById('reader-theme-row')
 const slider = document.getElementById('progress-slider')
 const seekLabel = document.getElementById('seek-label')
+const gotoForm = document.getElementById('goto-form')
+const gotoLabel = document.getElementById('goto-label')
+const gotoInput = document.getElementById('goto-input')
+const gotoTotal = document.getElementById('goto-total')
 
 // v0.3 features
 const bookmarkBtn = document.getElementById('bookmark-btn')
@@ -189,6 +193,8 @@ let jumping = false // going to another device's position: not reading either
 let saveTimer = null
 let sliderDragging = false
 let tocView = null // foliate TOC tree (has setCurrentHref)
+let pdfTocRows = [] // PDF outline: { el, page }
+let tocPlace = null // where the reader is: foliate TOC href | PDF page
 let lastLabel = null // current chapter/page label (for bookmarks)
 let lastFraction = 0
 let currentSelection = null // { text, cfi } while the selection bar is up
@@ -318,9 +324,8 @@ async function openBook(id) {
     lastFraction = d.fraction ?? 0
     setReadouts(d.label, d.fraction)
     if (!sliderDragging) slider.value = Math.round((d.fraction ?? 0) * 1000)
-    if (d.tocHref && tocView?.setCurrentHref) {
-      try { tocView.setCurrentHref(d.tocHref) } catch { /* between sections */ }
-    }
+    markCurrentChapter(d.tocHref)
+    updateGoto()
     persist({ fraction: d.fraction ?? 0, locator: d.locator ?? null, page: d.page ?? null,
               readSeconds: Math.round(readSeconds), pageCounts })
     refreshBookmarkIcon()
@@ -349,6 +354,8 @@ async function openBook(id) {
       lastFraction = d.fraction ?? 0
       setReadouts(d.label, d.fraction)
       if (!sliderDragging) slider.value = Math.round((d.fraction ?? 0) * 1000)
+      markCurrentChapter(d.page)
+      updateGoto()
       persist({ fraction: d.fraction ?? 0, page: d.page ?? null, locator: null,
                 readSeconds: Math.round(readSeconds) })
       refreshBookmarkIcon()
@@ -360,6 +367,7 @@ async function openBook(id) {
       lastFraction = d.fraction ?? 0
       setReadouts(d.label, d.fraction)
       if (!sliderDragging) slider.value = Math.round((d.fraction ?? 0) * 1000)
+      updateGoto()
       persist({ fraction: d.fraction ?? 0, readSeconds: Math.round(readSeconds) })
       refreshBookmarkIcon()
     },
@@ -459,6 +467,8 @@ async function closeBook() {
   activeBookId = null
   delete readerView.dataset.ready
   tocView = null
+  pdfTocRows = []
+  tocPlace = null
   savedAnnotations = []
   bookmarkRows = []
   currentSelection = null
@@ -532,6 +542,8 @@ function onReaderKeydown(e) {
     if (e.key === 'Escape') { e.preventDefault(); closePageGuide() }
     return // the guide covers the page: don't turn it underneath
   }
+  // typing in a field: arrows and spaces belong to it
+  if (e.key !== 'Escape' && e.target.closest?.('input:not([type="range"]), select')) return
   if (['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', ' '].includes(e.key)) hideBars()
   switch (e.key) {
     // arrows point at a side of the page; the rest mean previous/next
@@ -570,6 +582,7 @@ function selectSheetTab(tab) {
     b.classList.toggle('active', b.dataset.tab === tab)
   for (const [name, panel] of Object.entries(SHEET_PANELS))
     panel.hidden = name !== tab
+  if (tab === 'toc') { updateGoto(true); scrollToCurrentChapter() }
   if (tab === 'quotes') renderQuotes()
   if (tab === 'bookmarks') renderBookmarks()
 }
@@ -578,6 +591,37 @@ sheetTabs.addEventListener('click', e => {
   const btn = e.target.closest('button[data-tab]')
   if (!btn) return
   selectSheetTab(btn.dataset.tab)
+})
+
+// ---------- go to page ----------
+// Counts in what the position readout shows: pages, or percent when the book
+// has no page numbers (plain text, numbers off, pages not counted yet).
+
+let gotoShown = { value: '', pages: false } // as filled in, before any typing
+function updateGoto(reset = false) {
+  if (!engine || SHEET_PANELS.toc.hidden || readerSheet.hidden) return
+  if (!reset && gotoInput.value !== gotoShown.value) return // being typed in
+  const pages = pageNumberMode() === 'off' ? null : engine.getPages?.()
+  gotoShown = { value: String(pages?.page ?? Math.round(lastFraction * 100)), pages: !!pages }
+  gotoLabel.textContent = pages ? t('go_to_page') : t('go_to')
+  gotoTotal.textContent = pages ? `/ ${pages.total}` : '%'
+  gotoInput.value = gotoShown.value
+  if (document.activeElement === gotoInput) gotoInput.select()
+}
+gotoInput.addEventListener('focus', () => gotoInput.select())
+gotoForm.addEventListener('submit', e => {
+  e.preventDefault()
+  const text = gotoInput.value.trim()
+  if (!/^\d+$/.test(text)) return updateGoto(true)
+  if (text !== gotoShown.value) {
+    if (gotoShown.pages) engine?.goToPage(+text)
+    else engine?.goToFraction(Math.min(+text, 100) / 100)
+  }
+  closeSheet()
+})
+seekLabel.addEventListener('click', () => {
+  openSheet('toc')
+  gotoInput.focus()
 })
 
 // ---------- full-text search (reflowable formats) ----------
@@ -1113,6 +1157,7 @@ async function continueTTS() {
 async function buildTOC() {
   tocWrap.innerHTML = ''
   tocView = null
+  pdfTocRows = []
   if (!engine) return
   try {
     if (engine.engineKind === 'foliate') {
@@ -1125,6 +1170,7 @@ async function buildTOC() {
       })
       tocView.element.style.overflowY = 'auto'
       tocWrap.append(tocView.element)
+      markCurrentChapter()
     } else if (engine.engineKind === 'pdf') {
       const items = await engine.getTOC()
       if (!items.length) return showTocEmpty()
@@ -1137,7 +1183,9 @@ async function buildTOC() {
         if (it.page == null) { el.style.color = 'var(--fg-dim)'; el.style.pointerEvents = 'none' }
         else el.addEventListener('click', () => { engine.goTo(it.page); closeSheet() })
         tocWrap.append(el)
+        if (it.page != null) pdfTocRows.push({ el, page: it.page })
       }
+      markCurrentChapter()
     } else {
       showTocEmpty()
     }
@@ -1145,6 +1193,25 @@ async function buildTOC() {
     console.error('everyread: failed to build TOC', e)
     showTocEmpty()
   }
+}
+/** Mark the chapter being read. The list may be built after the first position
+ *  is known, so the place is remembered. */
+function markCurrentChapter(place = tocPlace) {
+  tocPlace = place
+  try { tocView?.setCurrentHref(place) } catch { /* between sections */ }
+  let current = null
+  for (const row of pdfTocRows) {
+    row.el.removeAttribute('aria-current')
+    if (row.page <= place && row.page >= (current?.page ?? 0)) current = row
+  }
+  current?.el.setAttribute('aria-current', 'page')
+}
+function scrollToCurrentChapter() {
+  const row = tocWrap.querySelector('[aria-current]')
+  if (!row) return
+  const panel = SHEET_PANELS.toc
+  const r = row.getBoundingClientRect(), p = panel.getBoundingClientRect()
+  panel.scrollTop += r.top + r.height / 2 - (p.top + p.height / 2)
 }
 function showTocEmpty() {
   const p = document.createElement('p')

@@ -36,6 +36,7 @@ export default {
     close: 'Close',
     page_of: (n, total) => `p. ${n} / ${total}`,
     page_n: n => `Page ${n}`,
+    go_to_page: 'Go to page', go_to: 'Go to', go: 'Go',
 
     // menu sheet
     tab_toc: 'Contents', tab_search: 'Search', tab_quotes: 'Quotes', tab_marks: 'Marks',

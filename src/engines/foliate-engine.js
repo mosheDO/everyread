@@ -14,7 +14,7 @@ const LAYOUT_VERSION = 1 // raise when a layout change makes saved page counts w
 /**
  * Open a book file in a container.
  * Returns an engine handle:
- *   { metadata, getTOC, prev, next, goLeft, goRight, isRTL, goTo, goToFraction, setTheme, adjustFont, setTypography,
+ *   { metadata, getTOC, prev, next, goLeft, goRight, isRTL, goTo, goToFraction, getPages, goToPage, setTheme, adjustFont, setTypography,
  *     search, selectMatch, clearSearch, addAnnotation, deleteAnnotation,
  *     getLocation, initTTS, getTTS, destroy, engineKind: 'foliate' }
  * Callbacks: onRelocate, onCenterTap, onKeydown (keys pressed in the book),
@@ -67,16 +67,17 @@ export async function createFoliateReader({
   const MAX_QUEUED_TURNS = 3
   let queuedTurns = 0
   let turnChain = Promise.resolve()
+  const whenFree = move => turnChain = turnChain.then(async () => {
+    // a swipe or wheel turn may hold the paginator's lock
+    for (let i = 0; i < 40 && view.renderer?.locked; i++)
+      await new Promise(r => setTimeout(r, 25))
+    await move()
+  }).catch(() => {})
   const turn = dir => {
     if (queuedTurns > MAX_QUEUED_TURNS) return turnChain
     queuedTurns++
-    turnChain = turnChain.then(async () => {
-      // a swipe or wheel turn may hold the paginator's lock
-      for (let i = 0; i < 40 && view.renderer?.locked; i++)
-        await new Promise(r => setTimeout(r, 25))
-      await (dir > 0 ? view.next() : view.prev())
-    }).catch(() => {}).finally(() => { queuedTurns-- })
-    return turnChain
+    return whenFree(() => dir > 0 ? view.next() : view.prev())
+      .finally(() => { queuedTurns-- })
   }
 
   // Right-to-left books (Hebrew, Arabic, manga) advance toward the LEFT.
@@ -354,20 +355,42 @@ export async function createFoliateReader({
       if (lastRelocate) report()
     }, 300)
   }
-  const pageLabel = () => {
+  const sum = list => list.reduce((a, b) => a + b, 0)
+  // { page, total } in the current mode, or null while there is no number
+  const getPages = () => {
     if (pnMode === 'off' || !position) return null
     const { index, page, pages, settled } = position
-    if (!canSetTypography) return `${index + 1} / ${lastRelocate.section.total}`
+    if (!canSetTypography) return { page: index + 1, total: lastRelocate.section.total }
     if (!(pages > 0)) return null
     const current = Math.min(Math.max(page, 1), pages)
-    if (pnMode === 'chapter') return tf('page_of', current, pages)
+    if (pnMode === 'chapter') return { page: current, total: pages }
     if (!counts?.[index]) return null // not counted yet, or outside the reading order
     if (settled && counts[index] !== pages) { // the page on screen is the truth
       counts = counts.map((n, i) => i === index ? pages : n)
       keepCounts()
     }
-    const sum = list => list.reduce((a, b) => a + b, 0)
-    return tf('page_of', sum(counts.slice(0, index)) + current, sum(counts))
+    return { page: sum(counts.slice(0, index)) + current, total: sum(counts) }
+  }
+  const pageLabel = () => {
+    const p = getPages()
+    if (!p) return null
+    return canSetTypography ? tf('page_of', p.page, p.total) : `${p.page} / ${p.total}`
+  }
+  /** Go to a page, numbered as getPages() numbers them. */
+  const goToPage = n => {
+    const now = getPages()
+    if (!now) return
+    let page = Math.min(Math.max(n, 1), now.total)
+    let index = position.index, pages = now.total
+    if (!canSetTypography) index = page - 1
+    else if (pnMode === 'book') {
+      index = 0
+      while (page > counts[index]) page -= counts[index++]
+      pages = counts[index]
+    }
+    // the paginator turns a fraction of a chapter into round(fraction * (pages - 1))
+    const anchor = canSetTypography && pages > 1 ? (page - 1) / (pages - 1) : 0
+    return whenFree(() => view.renderer.goTo({ index, anchor }))
   }
 
   const emitRelocate = d => {
@@ -454,6 +477,8 @@ export async function createFoliateReader({
     turnDone: () => view.renderer?.turnDone,
     goTo: target => view.goTo(target),
     goToFraction: frac => view.goToFraction(frac),
+    getPages,
+    goToPage,
     // jump to a search match and select it on the page
     selectMatch: cfi => view.select(cfi),
     deselect: () => view.deselect(),

@@ -35,6 +35,7 @@ export default {
     close: 'סגירה',
     page_of: (n, total) => `עמ׳ ${n} / ${total}`,
     page_n: n => `עמוד ${n}`,
+    go_to_page: 'מעבר לעמוד', go_to: 'מעבר אל', go: 'מעבר',
 
     // menu sheet
     tab_toc: 'תוכן', tab_search: 'חיפוש', tab_quotes: 'ציטוטים', tab_marks: 'סימניות',

@@ -343,6 +343,8 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
     next: () => turn(1),
     setPage: n => render(clampPage(n, total)).catch(() => {}),
     goTo: n => render(clampPage(n | 0 || 1, total)).catch(() => {}),
+    getPages: () => ({ page: current, total }),
+    goToPage: n => render(clampPage(n, total)).catch(() => {}),
     goToFraction: f => render(clampPage(Math.round(f * total) + 1, total)).catch(() => {}),
     getLocation: () => ({ page: current, fraction: (current - 1) / total }),
     setTheme: t => { scroll.style.background = t.bg }, // page canvas stays paper-white
