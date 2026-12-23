@@ -34,7 +34,6 @@ export default {
     read_aloud: 'Read aloud', stop_reading: 'Stop reading aloud',
     no_tts: 'This browser cannot read aloud (no speech synthesis).',
     close: 'Close',
-    page_print: (n, total) => `Page ${n} / ${total}`,
     page_of: (n, total) => `p. ${n} / ${total}`,
     page_n: n => `Page ${n}`,
 
@@ -75,7 +74,7 @@ export default {
     read_today: time => `${time} today`,
     day_streak: n => `${n}-day streak`,
     translate_into: 'Translate into',
-    immersive_hint: 'Tap the middle of the page to hide the bars; tap again to show them.',
+    immersive_hint: 'Tap the middle of the page to show or hide the bars.',
     guide_title: 'Turning pages', guide_show: 'Show me how',
     guide_prev: 'Previous page', guide_next: 'Next page',
     guide_center: 'Show or hide the bars',

@@ -23,8 +23,9 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
 ## Reader features
 
 - **Tap zones**: tap left/right edge to turn pages, tap center for immersive
-  mode (bars slide away and the page fills the whole screen; line length stays
-  readable on wide displays). Works with imprecise fingers: slow presses, wobbly
+  mode. The page always fills the whole screen (line length stays readable on
+  wide displays) and the bars slide over it, so the text never moves. Books open
+  with the bars hidden, and turning a page hides them. Works with imprecise fingers: slow presses, wobbly
   taps and quick repeated taps each turn exactly one page. EPUB-type books also
   turn by swiping, and pages slide (unless the device asks for reduced motion).
 - **Page-turning guide**: shown over the first book opened on a touch device;
@@ -39,7 +40,7 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
 - **Fonts**: the book's own, or Frank Ruhl Libre, David Libre, Heebo, Literata,
   Atkinson Hyperlegible and OpenDyslexic — bundled, so they work offline. The
   last three have no Hebrew letters and borrow them from Frank Ruhl Libre or Heebo.
-- **Seek bar**: drag to any position; chapter/page label in the top bar.
+- **Seek bar**: drag to any position; page and percentage beside it.
 - **Keyboard**: ←/→/PageUp/PageDown/Space to turn, Esc to close (or dismiss the
   guide or sheet).
 - **Mouse wheel**: scroll down/up to turn pages (one turn per gesture; reversed
@@ -47,14 +48,14 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
 - **Full-text search** (EPUB/MOBI/FB2): search the whole book from the reader
   menu, results grouped by chapter with excerpts; matches are outlined on the
   page and selected when you jump to them.
-- **Page numbers**: three modes (Aa tab, remembered per user):
-  **Book** *(default)* — one continuous count across the whole book (`p. 34 / 342`,
-  printed at the bottom of each page); visited chapters are exact, upcoming ones
-  estimated from the current layout, and books with a publisher page-list use
-  those exact numbers. **Chapter** — real per-chapter pages (`p. 2 / 5`).
-  **Off** — percentage only. The seek-bar readout always includes the
-  percentage alongside the page label (`p. 34 / 342 · 32%`). PDF shows
-  `1 / 2 · 50%`.
+- **Page numbers**: a page is one screenful, so every turn adds exactly 1. Three
+  modes (Aa tab, remembered per user): **Book** *(default)* — one continuous
+  count across the whole book; **Chapter** — pages of the current chapter;
+  **Off** — percentage only. Book numbers are never estimated: chapters are laid
+  out and counted in the background (percentage shown meanwhile), and the count
+  is remembered per book and layout. Only a new font, size, spacing or screen
+  size changes them. One number shows at a time: under the page while the bars
+  are hidden, beside the slider (`p. 34 / 342 · 10%`) while they show.
 - **Reader menu**: drops from the top bar under the ☰ button on desktop;
   bottom sheet on phones. Tabs: Contents · Search · Quotes · Marks · Aa.
 - **Footnote popups** (EPUB/MOBI/FB2): tapping a footnote reference shows the
@@ -146,7 +147,7 @@ users (the e2e suite stubs Google, so CI works without this):
 
 ## Testing
 
-End-to-end browser suite — **212 checks, eleven journeys**:
+End-to-end browser suite — **236 checks, twelve journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -184,8 +185,11 @@ End-to-end browser suite — **212 checks, eleven journeys**:
   taps, flicks, paused and cancelled swipes — each turn exactly one page (or
   none); the first-time guide; right-to-left books; reduced motion
 - *typography*: every bundled font loads (Latin and Hebrew letters), line spacing
-  and size apply over the book's own styles and are remembered; hiding the bars
-  fills the screen in EPUB, PDF and TXT without losing the place
+  and size apply over the book's own styles and are remembered; the page
+  fills the screen in EPUB, PDF and TXT and the bars leave it alone
+- *pages*: page numbers run 1 to N in steps of 1 through whole books (English,
+  Hebrew, large type), survive bar taps, rotation and reopening, and are counted
+  without slowing page turns in a 60-chapter book
 
 `node tests/check_i18n.mjs` (also run in CI) verifies that every language has
 the same keys and that every key used in the app exists.
@@ -219,6 +223,7 @@ index.html
     ├── entitlement.js           license JWT verification (Web Crypto)  [Phase 3]
     ├── engines/
     │   ├── foliate-engine.js    EPUB/MOBI/FB2/CBZ via <foliate-view>
+    │   ├── page-counter.js      real page counts, laid out in the background
     │   ├── pdf-engine.js        PDF via pdf.js (A/B canvas, pinch zoom)
     │   └── text-engine.js       TXT/Markdown scrollable reader
     ├── vendor/foliate-js/       vendored engine (patches documented in VENDORED.md)

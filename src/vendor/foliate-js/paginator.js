@@ -370,6 +370,7 @@ class View {
         }
     }
     expand() {
+        if (!this.document?.body) return // EVERYREAD PATCH: closed meanwhile
         const { documentElement } = this.document
         if (this.#column) {
             const side = this.#vertical ? 'height' : 'width'
@@ -877,6 +878,8 @@ export class Paginator extends HTMLElement {
             : Math.max(min, Math.min(max, (start + end) / 2
                 + (isNaN(d) ? 0 : d)))
         const page = Math.floor(target / size)
+        if (page !== Math.floor((Math.abs(offset) + size / 2) / size))
+            this.dispatchEvent(new Event('swipeturn'))
 
         this.#locked = true
         this.#turn = this.#scrollToPage(page, 'snap').then(() => {
@@ -950,7 +953,7 @@ export class Paginator extends HTMLElement {
             if (Math.hypot(dx, dy) <= 12) {
                 // nothing moved: keep the anchor. Re-anchoring to the page's
                 // start on every tap makes the reader's place creep backwards
-                // when taps also resize the page (hiding/showing the bars)
+                // when the page is resized between taps
                 if (Math.abs(this.containerPosition - this.#scrollBounds[0]) < 1) return
                 return this.snap(0, 0)
             }
@@ -1222,12 +1225,13 @@ export class Paginator extends HTMLElement {
         } else $style.textContent = styles
 
         // NOTE: needs `requestAnimationFrame` in Chromium
+        // EVERYREAD PATCH: the view may be closed by then
         requestAnimationFrame(() => {
-            this.#replaceBackground(this.#view.docBackground, this.columnCount)
+            if (this.#view) this.#replaceBackground(this.#view.docBackground, this.columnCount)
         })
 
         // needed because the resize observer doesn't work in Firefox
-        this.#view?.document?.fonts?.ready?.then(() => this.#view.expand())
+        this.#view?.document?.fonts?.ready?.then(() => this.#view?.expand())
     }
     focusView() {
         this.#view.document.defaultView.focus()

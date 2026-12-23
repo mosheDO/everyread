@@ -10,7 +10,7 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 const clampPage = (n, total) => Math.min(Math.max(1, n | 0), total)
 const clampScale = s => Math.min(4, Math.max(0.4, s))
 
-export async function createPdfReader({ container, file, page = 1, theme, onPage, onCenterTap }) {
+export async function createPdfReader({ container, file, page = 1, theme, onPage, onCenterTap, onTurn }) {
   const data = await file.arrayBuffer()
   const doc = await pdfjs.getDocument({ data }).promise
   const total = doc.numPages
@@ -197,7 +197,7 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
         queued = null
         if (q !== current) return void render(q).catch(() => {})
       }
-      // the page area changed meanwhile (bars hidden or shown): fit it again
+      // the page area changed meanwhile (window resized): fit it again
       if (size !== containerSize()) render().catch(() => {})
     }
   }
@@ -258,8 +258,8 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
     if (Math.hypot(e.clientX - sx, e.clientY - sy) > 12) return
     const r = scroll.getBoundingClientRect()
     const x = e.clientX - r.left
-    if (x < r.width * 0.25) turn(-1)
-    else if (x > r.width * 0.75) turn(1)
+    if (x < r.width * 0.25) { onTurn?.(); turn(-1) }
+    else if (x > r.width * 0.75) { onTurn?.(); turn(1) }
     else onCenterTap?.()
   })
   scroll.addEventListener('pointercancel', e => {
@@ -286,6 +286,7 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
     wheelAccum += e.deltaY
     if (Math.abs(wheelAccum) < 50) return
     wheelDir = wheelAccum > 0 ? 1 : -1
+    onTurn?.()
     turn(wheelDir)
     wheelAccum = 0
     wheelLock = now + 250

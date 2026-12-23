@@ -16,7 +16,7 @@ const libraryView = document.getElementById('library-view')
 const readerView = document.getElementById('reader-view')
 const readerContainer = document.getElementById('reader-container')
 const readerTitle = document.getElementById('reader-title')
-const readerProgress = document.getElementById('reader-progress')
+const pageFoot = document.getElementById('page-foot')
 const backBtn = document.getElementById('back-btn')
 const menuBtn = document.getElementById('menu-btn')
 const themeSelect = document.getElementById('theme-select')
@@ -50,6 +50,7 @@ const footnotePop = document.getElementById('footnote-pop')
 const footnoteBody = document.getElementById('footnote-body')
 const pageGuide = document.getElementById('page-guide')
 const GUIDE_SEEN = 'everyread-guide-seen'
+const BARS_HINT_SEEN = 'everyread-bars-hint-seen'
 const searchForm = document.getElementById('search-form')
 const searchInput = document.getElementById('search-input')
 const searchStatus = document.getElementById('search-status')
@@ -107,6 +108,7 @@ pageModeRow.addEventListener('click', e => {
   if (!btn) return
   localStorage.setItem('everyread-page-numbers', btn.dataset.pageMode)
   engine?.setPageNumberMode?.(btn.dataset.pageMode)
+  setReadouts(lastLabel, lastFraction)
   markActivePageMode()
 })
 function markActivePageMode() {
@@ -245,11 +247,11 @@ async function openBook(id) {
 
   libraryView.hidden = true
   readerView.hidden = false
-  readerView.classList.remove('immersive')
+  readerView.classList.add('immersive') // the bars would cover the first lines
   // one history entry per book-open: Android back returns here, not out
   history.pushState({ everyread: 'reader' }, '')
   readerTitle.textContent = book.title
-  readerProgress.textContent = ''
+  setReadouts(null, state?.fraction)
   slider.value = Math.round((state?.fraction ?? 0) * 1000)
 
   const factory = await pickEngine(file, book.format)
@@ -265,15 +267,6 @@ async function openBook(id) {
         pendingPatch = null
       }
     }, 400)
-  }
-
-  // top bar: page label (or %); seek readout: pages + percentage together
-  const setReadouts = (label, fraction) => {
-    const pct = `${Math.round((fraction ?? 0) * 100)}%`
-    readerProgress.textContent = label ?? pct
-    seekLabel.textContent = !label || label.endsWith('%')
-      ? (label ?? pct)
-      : `${label} · ${pct}`
   }
 
   // ---- reading-time stats: ticks on a timer and on every position change ----
@@ -306,6 +299,7 @@ async function openBook(id) {
   refreshReadingTime = updateReadingTimeRow
   updateReadingTimeRow()
 
+  let pageCounts = state?.pageCounts ?? null // per layout; see foliate-engine.js
   const onPosition = d => {
     tickReading()
     lastLabel = d.label ?? null
@@ -316,7 +310,7 @@ async function openBook(id) {
       try { tocView.setCurrentHref(d.tocHref) } catch { /* between sections */ }
     }
     persist({ fraction: d.fraction ?? 0, locator: d.locator ?? null, page: d.page ?? null,
-              readSeconds: Math.round(readSeconds) })
+              readSeconds: Math.round(readSeconds), pageCounts })
     refreshBookmarkIcon()
   }
 
@@ -356,6 +350,9 @@ async function openBook(id) {
       refreshBookmarkIcon()
     },
     onCenterTap: toggleImmersive,
+    onTurn: hideBars,
+    pageCounts,
+    onPageCounts: counts => { pageCounts = counts },
     onKeydown: onReaderKeydown,
     // v0.3: selection → bar; overlay ready → redraw annotations; tap → list
     onSelection: sel => {
@@ -396,6 +393,10 @@ async function openBook(id) {
   // fully open: engine handle assigned, state loaded (used by tests/automation)
   readerView.dataset.ready = '1'
   if (matchMedia('(pointer: coarse)').matches && !localStorage.getItem(GUIDE_SEEN)) openPageGuide()
+  else if (!localStorage.getItem(BARS_HINT_SEEN)) {
+    localStorage.setItem(BARS_HINT_SEEN, '1')
+    showAppToast(t('immersive_hint'))
+  }
 }
 
 async function doCloseBook() {
@@ -440,7 +441,8 @@ async function doCloseBook() {
   searchResults.replaceChildren()
   quotesList.replaceChildren()
   bookmarksList.replaceChildren()
-  seekLabel.textContent = ''
+  seekLabel.textContent = pageFoot.textContent = ''
+  lastLabel = null
   bookmarkBtn.hidden = true
   listenBtn.hidden = true
   readerContainer.innerHTML = ''
@@ -451,10 +453,22 @@ async function doCloseBook() {
 
 // ---------- immersive mode ----------
 
-function toggleImmersive() {
-  // this resizes the page: complete a turn that is still sliding first
-  engine?.settle?.()
-  readerView.classList.toggle('immersive')
+function toggleImmersive() { readerView.classList.toggle('immersive') }
+/** The reader turned a page: back to reading, uncover the text. */
+function hideBars() { if (readerSheet.hidden) readerView.classList.add('immersive') }
+
+// ---------- position readouts ----------
+// Only one is visible at a time: the bare page number under the page while the
+// bars are hidden, page + percentage beside the slider while they show.
+
+function setReadouts(label, fraction) {
+  const pct = `${Math.round((fraction ?? 0) * 100)}%`
+  const off = pageNumberMode() === 'off'
+  if (off || label?.endsWith('%')) label = null
+  const numbers = label?.match(/\d+/g)
+  pageFoot.textContent = off ? '' : numbers?.[0] ?? pct
+  seekLabel.textContent = label ? `${label} · ${pct}` : pct
+  seekLabel.dataset.widest = (label ? `${label.replace(/\d+/, numbers.at(-1))} · ` : '') + '100%'
 }
 
 // ---------- page-turning guide ----------
@@ -487,12 +501,14 @@ function onReaderKeydown(e) {
     if (e.key === 'Escape') closePageGuide()
     return // the guide covers the page: don't turn it underneath
   }
+  if (['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', ' '].includes(e.key)) hideBars()
   switch (e.key) {
     // arrows point at a side of the page; the rest mean previous/next
     case 'ArrowLeft': (engine.goLeft ?? engine.prev)(); e.preventDefault(); break
     case 'ArrowRight': (engine.goRight ?? engine.next)(); e.preventDefault(); break
     case 'PageUp': engine.prev(); e.preventDefault(); break
     case 'PageDown': case ' ': engine.next(); e.preventDefault(); break
+    case 'Tab': readerView.classList.remove('immersive'); break // controls within reach
     case 'Escape':
       if (!readerSheet.hidden) closeSheet()
       else requestCloseBook()
@@ -861,7 +877,8 @@ bookmarkBtn.addEventListener('click', async () => {
       cfi: loc.cfi ?? null, // reflowable: CFI
       page: loc.page ?? null, // pdf: page number
       fraction: loc.fraction ?? 0, // text: scroll fraction
-      label: lastLabel ?? `${Math.round((loc.fraction ?? lastFraction) * 100)}%`,
+      // reflowable page numbers change with the font: only PDF pages are lasting names
+      label: (loc.page != null && lastLabel) || `${Math.round((loc.fraction ?? lastFraction) * 100)}%`,
     })
     bookmarkRows.push(rec)
   }

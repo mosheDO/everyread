@@ -33,7 +33,6 @@ export default {
     read_aloud: 'הקראה', stop_reading: 'עצירת ההקראה',
     no_tts: 'הדפדפן הזה אינו תומך בהקראה.',
     close: 'סגירה',
-    page_print: (n, total) => `עמוד ${n} / ${total}`,
     page_of: (n, total) => `עמ׳ ${n} / ${total}`,
     page_n: n => `עמוד ${n}`,
 
@@ -74,7 +73,7 @@ export default {
     read_today: time => `${time} היום`,
     day_streak: n => n === 1 ? 'רצף של יום אחד' : n === 2 ? 'רצף של יומיים' : `רצף של ${n} ימים`,
     translate_into: 'שפת התרגום',
-    immersive_hint: 'הקישו במרכז העמוד כדי להסתיר את הסרגלים; הקישו שוב כדי להציג אותם.',
+    immersive_hint: 'הקישו במרכז העמוד כדי להציג או להסתיר את הסרגלים.',
     guide_title: 'דפדוף בספר', guide_show: 'איך מדפדפים?',
     guide_prev: 'העמוד הקודם', guide_next: 'העמוד הבא',
     guide_center: 'הצגה או הסתרה של הסרגלים',
