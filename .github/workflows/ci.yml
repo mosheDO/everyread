@@ -60,17 +60,13 @@ jobs:
           path: /tmp/opencode/readera-work/
           if-no-files-found: ignore
 
-  # ---- publish dist/ to GitHub Pages (main only, after tests pass) ----
-  deploy:
+  # ---- package dist/ for GitHub Pages (main only, after tests pass) ----
+  # A job of its own: GitHub may list a new artifact only seconds after the
+  # upload, and rerunning a failed deploy must not upload a second one.
+  package:
     needs: test
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -87,11 +83,23 @@ jobs:
           # public OAuth client ID (repository variable); unset = sync stays off
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
 
-      - uses: actions/configure-pages@v5
-
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+
+  # ---- publish the package ----
+  deploy:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Wait until GitHub lists the package
+        run: sleep 20
 
       - id: deployment
         uses: actions/deploy-pages@v4
