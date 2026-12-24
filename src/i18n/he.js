@@ -145,6 +145,7 @@ export default {
     err_google_config: 'ההתחברות עם Google אינה מוגדרת',
 
     // app updates
-    update_ready: 'גרסה חדשה מוכנה', reload: 'רענון',
+    version_n: version => `גרסה ${version}`,
+    app_updated: 'Everyread התעדכן לגרסה חדשה',
   },
 }

@@ -712,6 +712,20 @@ def upgrade(p):
     }""")
     ok('database now at current schema (v4)', version == 4, f'version {version}')
 
+    # the app updates itself and says so once
+    toast = lambda: visible(page, '#dup-toast')
+    ok('nothing is said about a version the first time', not toast())
+    now = page.evaluate("() => localStorage.getItem('everyread-version')")
+    page.click('#sync-btn')
+    ok('the version is shown', now and page.locator('#sync-modal .app-version').inner_text() == f'Version {now}', now)
+    ok('also in the settings', page.locator('#reader-sheet .app-version').text_content() == f'Version {now}')
+    page.click('#sync-close')
+    page.evaluate("() => localStorage.setItem('everyread-version', 'older')")
+    page.reload(wait_until='networkidle')
+    ok('after an update the app says so', toast() and 'updated' in page.locator('#dup-toast').inner_text())
+    page.reload(wait_until='networkidle')
+    ok('but only once', not toast())
+
     # add books must work immediately after the upgrade (real label + chooser)
     with page.expect_file_chooser() as fc_info:
         page.locator('label[for="file-input"]').click()
@@ -1745,6 +1759,10 @@ def language(p):
        and 'הספרייה שלכם ריקה' in page.locator('#empty-msg').inner_text())
     page.reload(wait_until='networkidle')
     ok('language survives a reload', page.evaluate(ROOT) == ['he', 'rtl'])
+    page.click('#sync-btn')
+    ok('the sync window shows the version in Hebrew',
+       page.locator('#sync-modal .app-version').inner_text().startswith('גרסה '))
+    page.click('#sync-close')
 
     # read a little, return: the continue banner must render (regression: a
     # local named `t` shadowed the translate function and broke the library)

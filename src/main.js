@@ -1586,6 +1586,8 @@ for (const sel of langSelects) {
 /** Re-apply every shell string: static markup first, then text set from JS. */
 function refreshUiText() {
   applyUiLang()
+  for (const el of document.querySelectorAll('.app-version'))
+    el.textContent = tf('version_n', __APP_VERSION__)
   for (const sel of langSelects) sel.value = uiLang()
   fillTranslateTargets()
   updateAutoResumeToggle()
@@ -1692,13 +1694,10 @@ window.addEventListener('online', () => autoSync())
 // ---------- boot ----------
 
 // ---------- PWA update handling ----------
-// skipWaiting+clientsClaim are set in vite.config; a new build takes over on
-// the next reload. If the browser still holds a waiting worker, offer the
-// reload via the toast instead of leaving the user on a stale app.
-const updateToast = document.getElementById('update-toast')
-const applyUpdate = registerSW({
+// A new build installs in the background and then reloads the page by itself
+// (registerType 'autoUpdate' in vite.config).
+registerSW({
   immediate: true,
-  onNeedRefresh: () => { updateToast.hidden = false },
   onOfflineReady: () => {},
   onRegisteredSW: async swUrl => {
     // check for new builds hourly, even in a long-lived installed PWA
@@ -1706,12 +1705,19 @@ const applyUpdate = registerSW({
       ?.then?.(r => r?.update?.().catch(() => {})), 60 * 60 * 1000)
   },
 })
-document.getElementById('update-reload').addEventListener('click', () => applyUpdate?.(true))
+
+/** Say so when this is another version than last time. */
+function noticeUpdate() {
+  const before = localStorage.getItem('everyread-version')
+  if (before && before !== __APP_VERSION__) showAppToast(t('app_updated'))
+  localStorage.setItem('everyread-version', __APP_VERSION__)
+}
 
 applyShellTheme()
 markActiveThemeButton()
 markActivePageMode()
 refreshUiText()
+noticeUpdate()
 db.requestPersistence()
 render()
 syncBtn.hidden = !isPremium() // premium preview: visible to all until licensing lands

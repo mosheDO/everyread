@@ -210,6 +210,7 @@
             <button id="guide-open" class="btn small" data-i18n="guide_show">Show me how</button>
           </div>
           <p class="hint" data-i18n="immersive_hint">Tap the middle of the page to show or hide the bars.</p>
+          <p class="app-version" dir="auto"></p>
         </div>
       </aside>
     </section>
@@ -236,6 +237,7 @@
         </div>
         <p id="sync-status" class="sync-status"></p>
         <p id="sync-last" class="sync-status"></p>
+        <p class="app-version" dir="auto"></p>
       </div>
     </div>
 
@@ -254,11 +256,6 @@
       </div>
     </div>
 
-    <!-- update toast: shown when a new build is waiting behind the service worker -->
-    <div id="update-toast" hidden>
-      <span data-i18n="update_ready">New version ready</span>
-      <button id="update-reload" class="btn small primary" data-i18n="reload">Reload</button>
-    </div>
     <!-- signed in to Drive, but Google needs a tap before syncing -->
     <div id="sync-pill" hidden>
       <button id="sync-pill-go" class="btn small primary" data-i18n="tap_to_sync">Tap to sync</button>

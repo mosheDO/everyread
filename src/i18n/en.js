@@ -146,6 +146,7 @@ export default {
     err_google_config: 'Google sign-in is not configured',
 
     // app updates
-    update_ready: 'New version ready', reload: 'Reload',
+    version_n: version => `Version ${version}`,
+    app_updated: 'Everyread was updated',
   },
 }
