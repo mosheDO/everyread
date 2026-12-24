@@ -1326,6 +1326,140 @@ def autosync(p):
     browser.close()
     print(f'AUTOSYNC: {len(PASS) - pass_before} checks passed')
 
+def furthest(p):
+    """The furthest page wins, but paging back on purpose is left alone."""
+    print('\n[furthest] the furthest page on two screens')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    fake = FakeDrive()
+    a, b = _drive_device(browser, fake), _drive_device(browser, fake)
+    a.set_viewport_size({'width': 700, 'height': 700})
+    b.set_viewport_size({'width': 360, 'height': 420})
+    errors = []
+    for page in (a, b):
+        page.on('pageerror', lambda e: errors.append(str(e)))
+    state = lambda page, fmt='epub': page.evaluate(IDB, ['state', fmt, 'state', None]) or {}
+    moved = lambda page, fmt='epub': state(page, fmt).get('movedAt')
+    def drive(fmt='epub'):
+        snap = _drive_snapshot(fake)
+        return snap['states'].get(next(x['sha256'] for x in snap['books'] if x['format'] == fmt), {})
+    def until(cond, what, page):
+        for _ in range(80):
+            if cond():
+                return ok(what, True)
+            page.wait_for_timeout(100)
+        ok(what, False, f"drive {drive()} a {state(a)} b {state(b)}")
+    def open_book(page, text='Everyread'):
+        page.locator('.book-card').filter(has_text=text).first.click()
+        page.wait_for_selector('#reader-view[data-ready]', timeout=10000)
+        page.wait_for_timeout(500)
+    def turn(page, n, key='ArrowRight'):
+        for _ in range(n):
+            page.keyboard.press(key)
+            page.wait_for_timeout(700)
+    def close(page):
+        page.keyboard.press('Escape')
+        page.wait_for_selector('#library-view:not([hidden])')
+    def app(page, visibility):
+        page.evaluate("""v => {
+            Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => v })
+            document.dispatchEvent(new Event('visibilitychange')) }""", visibility)
+        page.wait_for_timeout(1000)
+    shown = lambda page: page.evaluate(FRACTION)
+
+    for i, f in enumerate((EPUB, PDF)):
+        a.set_input_files('#file-input', f)
+        a.wait_for_function('n => document.querySelectorAll(".book-card").length > n', arg=i)
+    _sync_do(a, '#sync-backup', 'Backed up 2 books')
+    _sync_do(b, '#sync-restore', 'Restored 2 books')
+
+    open_book(a)
+    turn(a, 3)
+    app(a, 'hidden')
+    ok('B is still at the start', not state(b).get('fraction'))
+    open_book(b)
+    until(lambda: moved(b) == moved(a) == drive()['updatedAt'], 'opening the book fetches the newer page', b)
+
+    # the same place has another percentage on another screen
+    at_a, at_b, cfi = shown(a), shown(b), drive()['locator']
+    ok('one place, two percentages', at_a != at_b, f'{at_a:.4f} / {at_b:.4f}')
+    for _ in range(2):
+        for page in (b, a):
+            app(page, 'hidden')
+            app(page, 'visible')
+    ok('which moves nobody', shown(a) == at_a and shown(b) == at_b and drive()['locator'] == cfi)
+
+    # paging back is not undone, and doesn't move the others back
+    turn(b, 2, 'ArrowLeft')
+    back = shown(b)
+    for _ in range(2):
+        app(b, 'hidden')
+        app(b, 'visible')
+    ok('paging back stays', shown(b) == back < at_b, f'{back:.3f} < {at_b:.3f}')
+    ok('and Drive keeps the further page', drive()['locator'] == cfi)
+    app(a, 'visible')
+    ok('as does the other device', shown(a) == at_a)
+
+    # A reads further, then B turns one page at its old place: B is the latest
+    turn(a, 1)
+    app(a, 'hidden')
+    turn(b, 1)
+    ok('the device behind turned a page last', moved(b) > moved(a) and shown(b) < shown(a))
+    app(b, 'hidden')
+    ok('Drive keeps the further page all the same', drive()['updatedAt'] == moved(a))
+    app(b, 'visible')
+    until(lambda: moved(b) == moved(a), 'and the device behind goes there', b)
+
+    turn(b, 2, 'ArrowLeft')
+    close(b)
+    b.wait_for_timeout(1000)
+    ok('closed at an earlier page', state(b)['fraction'] < drive()['fraction'] and moved(b) > moved(a))
+    _sync_do(b, '#sync-restore', 'Restored 0 books')
+    ok('Restore goes back to the furthest page', moved(b) == moved(a))
+
+    # offline for a while: back online it catches up
+    open_book(b)
+    b.wait_for_timeout(1000)
+    turn(a, 1)
+    app(a, 'hidden')
+    b.evaluate("() => window.dispatchEvent(new Event('online'))")
+    until(lambda: moved(b) == moved(a), 'coming back online fetches it', b)
+
+    # relaunch: signed out; the button stays, and a turned page doesn't matter
+    app(b, 'hidden')
+    turn(a, 1)
+    app(a, 'hidden')
+    b.reload(wait_until='networkidle')
+    b.wait_for_selector('#reader-view[data-ready]')
+    turn(b, 1, 'ArrowLeft')
+    b.wait_for_timeout(9500)
+    ok('the sync button is still there after 10 seconds', visible(b, '#sync-pill'))
+    b.screenshot(path=f'{SHOTS}/sync-pill.png')
+    ok('beside the page number, clear of it and of the text', b.evaluate('''() => {
+        const pill = document.querySelector('#sync-pill').getBoundingClientRect()
+        const number = document.createRange()
+        number.selectNodeContents(document.querySelector('#page-foot'))
+        const foot = document.querySelector('#page-foot').getBoundingClientRect()
+        return pill.height > 0 && pill.top >= foot.top && pill.left > number.getBoundingClientRect().right }'''))
+    b.click('#sync-pill-go')
+    until(lambda: moved(b) == moved(a), 'and moves the book', b)
+    close(a)
+    close(b)
+
+    # PDF
+    a.wait_for_timeout(1000)
+    open_book(a, 'test-doc')
+    turn(a, 1)
+    app(a, 'hidden')
+    open_book(b, 'test-doc')
+    until(lambda: state(b, 'pdf').get('page') == 2, 'a PDF follows too', b)
+    turn(b, 1, 'ArrowLeft')
+    app(b, 'hidden')
+    app(b, 'visible')
+    ok('and can be paged back', state(b, 'pdf')['page'] == 1 and drive('pdf')['page'] == 2)
+    ok('no page errors', errors == [], str(errors[:1]))
+    browser.close()
+    print(f'FURTHEST: {len(PASS) - pass_before} checks passed')
+
 def signin(p):
     """Google sign-in problems: no Drive permission, script failure, expiry."""
     print('\n[signin] Google sign-in problems')
@@ -2767,7 +2901,7 @@ def finished(p):
 
 def main():
     global pass_before
-    journeys = [desktop, mobile, upgrade, duplicates, sync, devices, autosync, signin, intake, resume,
+    journeys = [desktop, mobile, upgrade, duplicates, sync, devices, autosync, furthest, signin, intake, resume,
                 language, storage, turning, typography, pages, goto, back, awake, finished]
     wanted = sys.argv[2:]
     unknown = set(wanted) - {j.__name__ for j in journeys}

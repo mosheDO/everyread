@@ -30,19 +30,34 @@ function mergeMarks(local, remote, base, keyOf) {
     ...remote.filter(m => !here.has(keyOf(m)) && !base.has(keyOf(m)))]
 }
 
-/** The later position, and the later finished mark, which may be the other
+/** Is position `a` further into the book than `b`? With the same time they are
+ *  one place, taken over from each other: its fraction depends on the screen. */
+export const isFurther = (a, b) => {
+  const at = a.updatedAt ?? 0, bt = b.updatedAt ?? 0
+  const d = at === bt ? 0 : (a.fraction ?? 0) - (b.fraction ?? 0)
+  return d > 0 || (d === 0 && at > bt)
+}
+
+/** The further position, and the later finished mark, which may be the other
  *  side's; reading time never goes back. */
 const mergeState = (local, remote) => {
   if (!local || !remote) return local ?? remote
   const { finished, finishedAt } = (remote.finishedAt ?? 0) > (local.finishedAt ?? 0) ? remote : local
-  return { ...((remote.updatedAt ?? 0) > (local.updatedAt ?? 0) ? remote : local),
+  return { ...(isFurther(local, remote) ? local : remote),
     finished, finishedAt,
     readSeconds: Math.max(local.readSeconds ?? 0, remote.readSeconds ?? 0) }
 }
 
-/** Remember which marks are known to both sides, without touching the rest. */
-const saveSyncedMarks = (id, marks) => db.saveState(id,
-  prev => ({ syncedMarks: [...marks], updatedAt: prev.updatedAt ?? 0 }))
+/** Change what sync remembers about a book; that isn't opening it. */
+const saveSyncInfo = (id, info) => db.saveState(id,
+  prev => ({ ...info, updatedAt: prev.updatedAt ?? 0 }))
+
+/** Remember which marks are known to both sides. */
+const saveSyncedMarks = (id, marks) => saveSyncInfo(id, { syncedMarks: [...marks] })
+
+// The backup keeps the furthest position. `seenAt` in a book's state row is the
+// time of the last one this device took over, passed or sent: it isn't moved
+// there again, or paging back would be undone by every sync.
 
 /** One sync at a time, in all tabs: each one reads the backup, merges and
  *  writes it back. */
@@ -146,9 +161,12 @@ async function backup({ onProgress, auto = false } = {}) {
     states: others.states, annotations: others.annotations, bookmarks: others.bookmarks }
   const inBackup = new Set((remote?.snap?.books ?? []).map(b => b.sha256))
   const known = new Map() // local id -> keys of the marks this device has
+  const sent = new Map() // local id -> time of its position, if that is the one kept
   for (const { id, sha256: sha } of snap.books) {
     const state = mergeState(snap.states[sha], remote?.snap?.states?.[sha])
     if (state) merged.states[sha] = state
+    // another device's position is still to be fetched, so it isn't seen yet
+    if (state && state.updatedAt === snap.states[sha]?.updatedAt) sent.set(id, state.updatedAt)
     // a book that isn't in the backup (any more) has nothing deleted from it
     const base = new Set(inBackup.has(sha) ? (await db.getState(id))?.syncedMarks : [])
     const keys = new Set()
@@ -162,6 +180,7 @@ async function backup({ onProgress, auto = false } = {}) {
   }
   await writeSnapshot(merged, { rootId, libId: remote?.libId })
   for (const [id, keys] of known) await saveSyncedMarks(id, keys)
+  for (const [id, seenAt] of sent) await saveSyncInfo(id, { seenAt })
   localStorage.setItem('everyread-last-sync', String(Date.now()))
   return snap.books.length
 }
@@ -180,25 +199,27 @@ async function remove(sha256) {
 }
 
 /** Restore from Drive into the local library (books + positions +
- *  highlights + bookmarks). Returns the number of books imported. */
+ *  highlights + bookmarks). Returns the number of books imported. Asked for by
+ *  the reader, so it also goes back to a position this device has left. */
 export const restoreFromDrive = options => exclusive(async () => {
   const { snap, bookFiles } = await readRemote() ?? {}
   if (!snap) throw new Error(t('err_no_backup'))
-  return restore(snap, bookFiles, options)
+  return restore(snap, bookFiles, { ...options, again: true })
 })
 
 /** Take over what other devices read and marked, in the books that are on this
  *  device: it never adds books, since one may have been removed here on
- *  purpose. The state of the open book (`openId`) belongs to the reader:
- *  `onOpenBook` gets the one in the backup instead. */
-export const pullFromDrive = ({ openId, onOpenBook } = {}) => exclusive(async () => {
+ *  purpose. The position of the open book (`isOpen`) belongs to the reader:
+ *  `onOpenBook` gets the one in the backup instead, and returns whether it has
+ *  dealt with it. */
+export const pullFromDrive = ({ isOpen, onOpenBook } = {}) => exclusive(async () => {
   const { snap } = await readRemote() ?? {}
   if (!snap) return
   const here = new Set((await db.listBooks()).map(b => b.sha256))
-  await restore(filterSnapshot(snap, sha => here.has(sha)), [], { openId, onOpenBook })
+  await restore(filterSnapshot(snap, sha => here.has(sha)), [], { isOpen, onOpenBook })
 })
 
-async function restore(snap, bookFiles, { onProgress, openId = null, onOpenBook } = {}) {
+async function restore(snap, bookFiles, { onProgress, isOpen, onOpenBook, again = false } = {}) {
   const remoteBooks = new Map(bookFiles.map(f => [f.name, f]))
   const localShas = new Set((await db.listBooks()).map(b => b.sha256))
   const files = []
@@ -226,15 +247,20 @@ async function restore(snap, bookFiles, { onProgress, openId = null, onOpenBook 
     if ((st.finishedAt ?? 0) > (local?.finishedAt ?? 0))
       await db.saveState(id, prev => ({ finished: st.finished, finishedAt: st.finishedAt,
         updatedAt: prev.updatedAt ?? 0 }))
-    if (id === openId) { await onOpenBook?.(st); continue }
-    const readSeconds = Math.max(st.readSeconds ?? 0, local?.readSeconds ?? 0)
     const at = st.updatedAt ?? 0
-    // keep the time it was read at, or this copy would look like the newest
-    if (!local || at > (local.movedAt ?? local.updatedAt ?? 0))
+    const seen = !again && at === local?.seenAt
+    if (isOpen?.(id)) {
+      if (!seen && await onOpenBook(id, st)) await saveSyncInfo(id, { seenAt: at })
+      continue
+    }
+    const readSeconds = Math.max(st.readSeconds ?? 0, local?.readSeconds ?? 0)
+    // keep the time it was read at: it is still the same position
+    if (!local || (!seen && isFurther(st,
+      { fraction: local.fraction, updatedAt: local.movedAt ?? local.updatedAt })))
       await db.saveState(id, { fraction: st.fraction, locator: st.locator, page: st.page,
-        readSeconds, movedAt: at, updatedAt: Math.max(at, local?.updatedAt ?? 0) })
-    else if (readSeconds > (local.readSeconds ?? 0))
-      await db.saveState(id, { readSeconds, updatedAt: local.updatedAt })
+        readSeconds, seenAt: at, movedAt: at, updatedAt: Math.max(at, local?.updatedAt ?? 0) })
+    else if (!seen || readSeconds > (local.readSeconds ?? 0))
+      await saveSyncInfo(id, { readSeconds, seenAt: at })
   }
   for (const { sha256: sha } of snap.books ?? []) {
     const id = bySha.get(sha)
