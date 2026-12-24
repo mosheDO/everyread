@@ -108,7 +108,8 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   rebuilds the library (content-hash dedupe means nothing ever duplicates).
   While signed in, positions, highlights and bookmarks **sync by themselves**:
   sent when you close a book or leave the app (new books too), fetched when you
-  come back to it. Google's sign-in lasts about an hour and is not kept between
+  open a book, come back to the app or get back online. The **furthest page**
+  wins; paging back afterwards is left alone, and *Restore* returns to it. Google's sign-in lasts about an hour and is not kept between
   launches; after that a “Tap to sync” button renews it. Books from another
   device arrive with *Restore*.
   Removing a book while signed in asks whether to remove it from this device
@@ -193,12 +194,14 @@ End-to-end browser suite — **313 checks, seventeen journeys**:
   round-trip — back up the library, wipe the device, restore it with
   reading positions intact; removing a book from the device only or from
   Drive too, and what happens when Drive fails
-- *devices*: two devices share one Drive — the latest reading position wins
+- *devices*: two devices share one Drive — the furthest reading position wins
   whichever device backs up last, highlights and bookmarks of both are kept,
   and a deleted highlight stays deleted
 - *autosync*: reading on one device moves the other without backup or restore,
   also in an open book; the one-tap button after a relaunch; removed books
   don't come back by themselves
+- *furthest*: a device that is behind moves to the furthest page even if it was
+  read last, paging back isn't undone, two screen sizes don't nudge each other
 - *signin*: no Drive permission, Google's script failing to load, and a sign-in
   that expires in the middle of a backup
 - *intake*: an Android-style share POST is caught by the service worker,

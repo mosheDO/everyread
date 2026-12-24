@@ -6,7 +6,7 @@ import { registerSW } from 'virtual:pwa-register'
 import * as db from './db.js'
 import { initLibrary, render, importFiles, showAppToast } from './library.js'
 import { ensureToken, forgetToken, getUserEmail, hasToken, preloadGis } from './drive.js'
-import { backupToDrive, restoreFromDrive, pullFromDrive, deleteFromDrive } from './sync.js'
+import { backupToDrive, restoreFromDrive, pullFromDrive, deleteFromDrive, isFurther } from './sync.js'
 import * as googleConfig from './config.js'
 import { handleBack } from './back.js'
 import { createWakeLock } from './wake-lock.js'
@@ -187,6 +187,7 @@ let openSession = 0 // changes whenever a book opens or closes
 let closing = false
 let activeBook = null
 let activeBookId = null
+let openingId = null // the book in the reader, also while it is still loading
 let pendingPatch = null
 let movedAt = 0 // when the open book was last read on, not just opened
 let jumping = false // going to another device's position: not reading either
@@ -258,6 +259,7 @@ async function openBook(id) {
     return null
   })
   if (!file) return showAppToast(t('file_missing'))
+  openingId = id // from here on its position belongs to the reader
   const state = await db.getState(id)
   // it was left at the end: paging back from there keeps it finished
   if (state?.finished == null && db.isFinished(state)) await db.setFinished(id, true)
@@ -432,6 +434,7 @@ async function openBook(id) {
     localStorage.setItem(BARS_HINT_SEEN, '1')
     showAppToast(t('immersive_hint'))
   }
+  autoSync() // another device may have read on
 }
 
 async function doCloseBook() {
@@ -474,7 +477,7 @@ async function closeBook() {
   try { engine?.destroy?.() } catch { /* noop */ }
   engine = null
   activeBook = null
-  activeBookId = null
+  activeBookId = openingId = null
   delete readerView.dataset.ready
   tocView = null
   pdfTocRows = []
@@ -1416,26 +1419,24 @@ function refreshLastSync() {
 // so without a valid one a "Tap to sync" button is offered instead.
 const syncPill = document.getElementById('sync-pill')
 const syncPillGo = document.getElementById('sync-pill-go')
-const PILL_IN_BOOK_MS = 8000 // then it stops covering the page
 let syncing = false, syncAgain = false
-let pillDismissed = false, pillTimer = null
+let pillDismissed = false
 
 const driveSignedIn = () => isPremium() && googleConfig.isGoogleConfigured()
   && !!localStorage.getItem('everyread-drive-email')
 
 function refreshSyncPill() {
-  clearTimeout(pillTimer)
   syncPill.hidden = !driveSignedIn() || hasToken() || pillDismissed
-  if (syncPill.hidden) return
-  preloadGis()
-  if (!readerView.hidden) pillTimer = setTimeout(() => { syncPill.hidden = true }, PILL_IN_BOOK_MS)
+  if (!syncPill.hidden) preloadGis()
 }
 
-/** Another device read on in the open book: go there, unless this one did. */
+/** Another device got further in the open book: go there. False when the book
+ *  is just opening or closing; both end with a sync of their own. */
 async function followOpenBook(id, st) {
   await writeStateNow()
+  if (activeBookId !== id || !engine || closing) return false
+  if (!isFurther(st, { fraction: lastFraction, updatedAt: movedAt })) return true
   const at = st.updatedAt ?? 0
-  if (activeBookId !== id || !engine || at <= movedAt) return
   jumping = true
   try {
     movedAt = at
@@ -1445,12 +1446,12 @@ async function followOpenBook(id, st) {
     await new Promise(r => setTimeout(r, 300)) // its position report
   } finally { jumping = false }
   showAppToast(t('synced_position'))
+  return true
 }
 
 async function syncNow({ pull }) {
   if (pull) {
-    const openId = activeBookId
-    await pullFromDrive({ openId, onOpenBook: st => followOpenBook(openId, st) })
+    await pullFromDrive({ isOpen: id => id === openingId, onOpenBook: followOpenBook })
   }
   await writeStateNow()
   await backupToDrive({ auto: true })
@@ -1476,7 +1477,6 @@ async function autoSync({ pull = true } = {}) {
 syncPillGo.addEventListener('click', async () => {
   if (syncing) return
   syncing = true
-  clearTimeout(pillTimer)
   syncPillGo.textContent = t('syncing')
   try {
     await ensureToken({ spare: true })
@@ -1687,6 +1687,7 @@ document.addEventListener('visibilitychange', async () => {
   autoSync({ pull: false }) // the app may be frozen any moment: only send
 })
 window.addEventListener('pagehide', flushStateNow)
+window.addEventListener('online', () => autoSync())
 
 // ---------- boot ----------
 

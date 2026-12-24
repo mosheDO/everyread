@@ -204,9 +204,9 @@ export async function deleteBook(id) {
 }
 
 /** Reading state per book: { bookId, fraction, locator, updatedAt, movedAt,
- *  syncedMarks, finished, finishedAt }. `updatedAt`: last opened; `movedAt`: when
- *  the position last changed, which is what sync compares; `syncedMarks`: see
- *  sync.js; `finished`: true, false (unmarked while at the end) or null (follow
+ *  syncedMarks, seenAt, finished, finishedAt }. `updatedAt`: last opened; `movedAt`: when
+ *  the position last changed, which is what sync compares; `syncedMarks`,
+ *  `seenAt`: see sync.js; `finished`: true, false (unmarked while at the end) or null (follow
  *  the position); `finishedAt`: when that changed. */
 export async function getState(id) {
   return (await tx('state', 'readonly', s => s.get(id))) ?? null

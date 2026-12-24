@@ -530,6 +530,22 @@ foliate-view::part(head) { background: transparent; }
   box-shadow: 0 8px 32px rgba(0,0,0,.45);
 }
 #sync-pill[hidden] { display: none; }
+/* in a book it stays until tapped or closed, so it may not cover the text:
+   a slim one in the row of the page number, with a taller area to tap */
+#reader-view:not([hidden]) ~ #sync-pill {
+  left: auto; inset-inline-end: calc(6px + var(--safe-right)); bottom: var(--safe-bottom); transform: none;
+  height: 20px; padding: 0; gap: 0; background: none; border: none; box-shadow: none;
+}
+#reader-view:not([hidden]) ~ #sync-pill .btn {
+  position: relative; min-width: 0; min-height: 0; width: auto; height: 20px; padding: 0 8px;
+  background: none; border: none; color: var(--accent); font-size: 12px; line-height: 20px;
+}
+#reader-view:not([hidden]) ~ #sync-pill .btn::after { content: ''; position: absolute; inset: -14px 0 0; }
+/* the bars are out: just above the seek bar */
+#reader-view:not([hidden], .immersive) ~ #sync-pill {
+  bottom: calc(48px + var(--safe-bottom)); height: 28px; align-items: center;
+  background: var(--bg2); border-radius: 8px;
+}
 
 /* ---------- Drive sync modal ---------- */
 #sync-modal, #remove-modal {

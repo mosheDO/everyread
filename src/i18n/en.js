@@ -122,7 +122,7 @@ export default {
     restored: n => `Restored ${books(n)} ✓`,
     restore_failed: msg => `Restore failed: ${msg}`,
     last_sync: when => `Last sync: ${when}`,
-    sync_auto_note: 'Your reading position, highlights and bookmarks sync by themselves when you close a book or leave the app. When Google’s sign-in runs out, tap “Tap to sync”. To get books from another device, use Restore.',
+    sync_auto_note: 'Your reading position, highlights and bookmarks sync by themselves when you open or close a book or leave the app, and the furthest page wins. When Google’s sign-in runs out, tap “Tap to sync”. To get books from another device, use Restore.',
     tap_to_sync: 'Tap to sync',
     syncing: 'Syncing…',
     synced: 'Synced ✓',
