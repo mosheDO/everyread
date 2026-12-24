@@ -17,6 +17,8 @@ export default {
     sort_by: 'Sort by',
     sort_recent: 'Recent', sort_title: 'Title', sort_author: 'Author', sort_progress: 'Progress',
     continue_label: 'continue',
+    finished_n: n => `Finished (${n})`,
+    mark_finished: 'Mark as finished', mark_unfinished: 'Mark as not finished',
     file_missing: 'This book’s file can’t be read. Remove the book and add it again.',
     remove: 'Remove',
     confirm_remove_book: 'Remove this book from your library?',

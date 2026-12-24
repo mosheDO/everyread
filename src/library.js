@@ -1,5 +1,5 @@
 // Library view: grid of book cards, import, delete, progress bars,
-// search/sort toolbar and a "continue reading" banner.
+// search/sort toolbar, a "continue reading" banner and the finished books.
 
 import * as db from './db.js'
 import { t, tf } from './i18n.js'
@@ -18,9 +18,11 @@ const FORMAT_COLORS = {
   pdf: '#e05b5b', cbz: '#b06fd4', txt: '#8b93a3', md: '#8b93a3',
 }
 
+const COLLAPSED = 'everyread-finished-collapsed'
+
 let openHandler = null
 
-export function initLibrary({ onOpen, onDelete }) {
+export function initLibrary({ onOpen, onDelete, onFinish }) {
   openHandler = onOpen
   fileInput.addEventListener('change', async () => {
     await importFiles(fileInput.files)
@@ -47,10 +49,16 @@ export function initLibrary({ onOpen, onDelete }) {
   })
 
   grid.addEventListener('click', e => {
+    if (e.target.closest('.finished-heading')) {
+      localStorage.setItem(COLLAPSED, localStorage.getItem(COLLAPSED) === '1' ? '0' : '1')
+      return render()
+    }
+    const finish = e.target.closest('.card-finish')
     const del = e.target.closest('.card-delete')
     const card = e.target.closest('.book-card')
     if (!card) return
     if (del) return onDelete(card.dataset.id)
+    if (finish) return onFinish(card.dataset.id, !card.classList.contains('finished'))
     onOpen(card.dataset.id)
   })
 }
@@ -146,7 +154,7 @@ export async function render() {
 
   // "continue reading": most recently touched unfinished book
   const unfinished = books
-    .filter(b => { const f = states[b.id]?.fraction ?? 0; return f > 0 && f < 0.98 })
+    .filter(b => (states[b.id]?.fraction ?? 0) > 0 && !db.isFinished(states[b.id]))
     .sort((a, b) => (states[b.id]?.updatedAt ?? 0) - (states[a.id]?.updatedAt ?? 0))
   const query = searchInput.value.trim().toLowerCase()
   const showContinue = !!unfinished.length && !query && sortSelect.value === 'recent'
@@ -196,50 +204,73 @@ export async function render() {
     grid.append(emptyMsg)
   }
 
-  for (const b of sorted) {
-    const card = document.createElement('div')
-    card.className = 'book-card'
-    card.dataset.id = b.id
-
-    const coverWrap = document.createElement('div')
-    coverWrap.className = 'cover-wrap'
-    if (b.cover) {
-      const img = document.createElement('img')
-      img.src = URL.createObjectURL(b.cover)
-      img.alt = ''
-      coverWrap.append(img)
-    } else {
-      const badge = document.createElement('span')
-      badge.className = 'format-badge'
-      badge.textContent = b.format
-      badge.style.color = FORMAT_COLORS[b.format] ?? 'var(--accent)'
-      coverWrap.append(badge)
-    }
-
-    const title = document.createElement('div')
-    title.className = 'book-title'
-    title.dir = 'auto'
-    title.textContent = b.title
-    const author = document.createElement('div')
-    author.className = 'book-author'
-    author.dir = 'auto'
-    author.textContent = b.author || ''
-
-    const track = document.createElement('div')
-    track.className = 'progress-track'
-    const fill = document.createElement('div')
-    fill.className = 'progress-fill'
-    fill.style.width = `${Math.round((states[b.id]?.fraction ?? 0) * 100)}%`
-    track.append(fill)
-
-    const del = document.createElement('button')
-    del.className = 'card-delete'
-    del.textContent = '×'
-    del.title = t('remove')
-
-    card.append(coverWrap, title, author, track, del)
-    grid.append(card)
+  const reading = sorted.filter(b => !db.isFinished(states[b.id]))
+  const finished = sorted.filter(b => db.isFinished(states[b.id]))
+  grid.append(...reading.map(b => bookCard(b, states[b.id])))
+  if (finished.length) {
+    // a search shows what it finds, folded or not
+    const open = !!query || localStorage.getItem(COLLAPSED) !== '1'
+    const heading = document.createElement('button')
+    heading.className = 'finished-heading'
+    heading.textContent = tf('finished_n', finished.length)
+    heading.setAttribute('aria-expanded', String(open))
+    heading.disabled = !!query
+    grid.append(heading)
+    if (open) grid.append(...finished.map(b => bookCard(b, states[b.id])))
   }
+}
+
+function bookCard(b, state) {
+  const card = document.createElement('div')
+  const finished = db.isFinished(state)
+  card.className = 'book-card'
+  card.classList.toggle('finished', finished)
+  card.dataset.id = b.id
+
+  const coverWrap = document.createElement('div')
+  coverWrap.className = 'cover-wrap'
+  if (b.cover) {
+    const img = document.createElement('img')
+    img.src = URL.createObjectURL(b.cover)
+    img.alt = ''
+    coverWrap.append(img)
+  } else {
+    const badge = document.createElement('span')
+    badge.className = 'format-badge'
+    badge.textContent = b.format
+    badge.style.color = FORMAT_COLORS[b.format] ?? 'var(--accent)'
+    coverWrap.append(badge)
+  }
+
+  const title = document.createElement('div')
+  title.className = 'book-title'
+  title.dir = 'auto'
+  title.textContent = b.title
+  const author = document.createElement('div')
+  author.className = 'book-author'
+  author.dir = 'auto'
+  author.textContent = b.author || ''
+
+  const track = document.createElement('div')
+  track.className = 'progress-track'
+  const fill = document.createElement('div')
+  fill.className = 'progress-fill'
+  fill.style.width = `${Math.round((state?.fraction ?? 0) * 100)}%`
+  track.append(fill)
+
+  const del = document.createElement('button')
+  del.className = 'card-delete'
+  del.textContent = '×'
+  del.title = t('remove')
+
+  const finish = document.createElement('button')
+  finish.className = 'card-finish'
+  finish.textContent = '✓'
+  finish.title = finished ? t('mark_unfinished') : t('mark_finished')
+  finish.setAttribute('aria-pressed', String(finished))
+
+  card.append(coverWrap, title, author, track, finish, del)
+  return card
 }
 
 // the continue banner opens the book like a card

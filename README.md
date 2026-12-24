@@ -92,7 +92,9 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   shell to right-to-left; each book keeps its own direction. To add a language,
   copy `src/i18n/en.js`, translate it, and register it in `src/i18n.js`.
 - **Library**: sort (recent/title/author/progress), live search box, and a
-  "continue reading" banner for the most recent unfinished book.
+  "continue reading" banner for the most recent unfinished book. Books read to
+  the end move to a foldable **Finished** section; the ✓ on a card marks or
+  unmarks one by hand. The mark syncs with Drive.
 - **Receiving books from the OS**: on Android, share a book file to Everyread
   (Files → long-press → **Share → Everyread**) and it imports automatically —
   the service worker catches the share without any server. On desktop Chrome

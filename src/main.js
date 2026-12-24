@@ -96,8 +96,8 @@ async function maybeAutoResume() {
   for (const b of books) {
     const st = await db.getState(b.id).catch(() => null)
     if (!st) continue
-    const f = st.fraction ?? 0
-    if (f <= 0 || f >= 0.98) continue // same rule as the continue banner
+    // same rule as the continue banner
+    if (!((st.fraction ?? 0) > 0) || db.isFinished(st)) continue
     if ((st.updatedAt ?? 0) > bestAt) { bestAt = st.updatedAt ?? 0; bestId = b.id }
   }
   if (bestId) await openBook(bestId)
@@ -207,7 +207,15 @@ let refreshReadingTime = null // redraws the reading-time row (set by openBook)
 
 // ---------- library <-> reader ----------
 
-initLibrary({ onOpen: openBook, onDelete: askRemoveBook })
+initLibrary({
+  onOpen: openBook,
+  onDelete: askRemoveBook,
+  onFinish: async (id, on) => {
+    await db.setFinished(id, on)
+    await render()
+    autoSync({ pull: false })
+  },
+})
 backBtn.addEventListener('click', () => doCloseBook())
 
 // ---------- Back (phone button, on-screen arrow, Escape) ----------
@@ -251,6 +259,8 @@ async function openBook(id) {
   })
   if (!file) return showAppToast(t('file_missing'))
   const state = await db.getState(id)
+  // it was left at the end: paging back from there keeps it finished
+  if (state?.finished == null && db.isFinished(state)) await db.setFinished(id, true)
 
   // Back can close the book while it is still loading
   const session = ++openSession
@@ -280,7 +290,7 @@ async function openBook(id) {
     clearTimeout(saveTimer)
     saveTimer = setTimeout(async () => {
       if (activeBookId != null && pendingPatch) {
-        await db.saveState(activeBookId, pendingPatch)
+        await db.savePosition(activeBookId, pendingPatch)
         pendingPatch = null
       }
     }, 400)
@@ -455,7 +465,7 @@ async function closeBook() {
   // flush any debounced progress write so the card is immediately accurate
   clearTimeout(saveTimer)
   try {
-    if (activeBookId != null && pendingPatch) await db.saveState(activeBookId, pendingPatch)
+    if (activeBookId != null && pendingPatch) await db.savePosition(activeBookId, pendingPatch)
   } catch (e) {
     console.error('everyread: failed to flush reading state', e)
   } finally {
@@ -1668,7 +1678,7 @@ async function writeStateNow() {
   if (!pendingPatch) return
   const patch = pendingPatch
   pendingPatch = null
-  try { await db.saveState(activeBookId, patch) }
+  try { await db.savePosition(activeBookId, patch) }
   catch (e) { console.error('everyread: failed to flush reading state', e) }
 }
 document.addEventListener('visibilitychange', async () => {

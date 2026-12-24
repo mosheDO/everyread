@@ -16,6 +16,8 @@ export default {
     sort_by: 'מיון לפי',
     sort_recent: 'אחרונים', sort_title: 'כותר', sort_author: 'מחבר', sort_progress: 'התקדמות',
     continue_label: 'המשך קריאה',
+    finished_n: n => `ספרים שסיימתי (${n})`,
+    mark_finished: 'סימון כספר שסיימתי', mark_unfinished: 'ביטול הסימון כספר שסיימתי',
     file_missing: 'לא ניתן לקרוא את קובץ הספר. הסירו את הספר והוסיפו אותו מחדש.',
     remove: 'הסרה',
     confirm_remove_book: 'להסיר את הספר הזה מהספרייה?',
