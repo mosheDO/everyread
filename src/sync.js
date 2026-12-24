@@ -30,10 +30,13 @@ function mergeMarks(local, remote, base, keyOf) {
     ...remote.filter(m => !here.has(keyOf(m)) && !base.has(keyOf(m)))]
 }
 
-/** The later position; reading time never goes back. */
+/** The later position, and the later finished mark, which may be the other
+ *  side's; reading time never goes back. */
 const mergeState = (local, remote) => {
   if (!local || !remote) return local ?? remote
+  const { finished, finishedAt } = (remote.finishedAt ?? 0) > (local.finishedAt ?? 0) ? remote : local
   return { ...((remote.updatedAt ?? 0) > (local.updatedAt ?? 0) ? remote : local),
+    finished, finishedAt,
     readSeconds: Math.max(local.readSeconds ?? 0, remote.readSeconds ?? 0) }
 }
 
@@ -60,6 +63,7 @@ async function snapshotLocal() {
       fraction: st.fraction ?? 0, locator: st.locator ?? null,
       page: st.page ?? null, readSeconds: st.readSeconds ?? 0,
       updatedAt: st.movedAt ?? st.updatedAt ?? 0, // when the position changed
+      finished: st.finished ?? null, finishedAt: st.finishedAt ?? 0,
     }
     for (const a of await db.listAnnotations(b.id)) snap.annotations.push({ sha: b.sha256, ...a })
     for (const bm of await db.listBookmarks(b.id)) snap.bookmarks.push({ sha: b.sha256, ...bm })
@@ -218,8 +222,11 @@ async function restore(snap, bookFiles, { onProgress, openId = null, onOpenBook 
   for (const [sha, st] of Object.entries(snap.states ?? {})) {
     const id = bySha.get(sha)
     if (!id) continue
-    if (id === openId) { await onOpenBook?.(st); continue }
     const local = await db.getState(id)
+    if ((st.finishedAt ?? 0) > (local?.finishedAt ?? 0))
+      await db.saveState(id, prev => ({ finished: st.finished, finishedAt: st.finishedAt,
+        updatedAt: prev.updatedAt ?? 0 }))
+    if (id === openId) { await onOpenBook?.(st); continue }
     const readSeconds = Math.max(st.readSeconds ?? 0, local?.readSeconds ?? 0)
     const at = st.updatedAt ?? 0
     // keep the time it was read at, or this copy would look like the newest

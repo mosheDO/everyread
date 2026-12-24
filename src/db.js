@@ -204,8 +204,10 @@ export async function deleteBook(id) {
 }
 
 /** Reading state per book: { bookId, fraction, locator, updatedAt, movedAt,
- *  syncedMarks }. `updatedAt`: last opened; `movedAt`: when the position last
- *  changed, which is what sync compares; `syncedMarks`: see sync.js. */
+ *  syncedMarks, finished, finishedAt }. `updatedAt`: last opened; `movedAt`: when
+ *  the position last changed, which is what sync compares; `syncedMarks`: see
+ *  sync.js; `finished`: true, false (unmarked while at the end) or null (follow
+ *  the position); `finishedAt`: when that changed. */
 export async function getState(id) {
   return (await tx('state', 'readonly', s => s.get(id))) ?? null
 }
@@ -222,6 +224,23 @@ export async function saveState(bookId, patch) {
     }
   })
 }
+
+const atEnd = state => (state?.fraction ?? 0) >= 0.98
+
+/** Has the book been read? As marked by hand, else by the position. */
+export const isFinished = state => state?.finished ?? atEnd(state)
+
+/** Mark a book finished or not. This isn't reading: `updatedAt` stays. */
+export const setFinished = (bookId, on) => saveState(bookId, prev => ({
+  finished: on || (atEnd(prev) ? false : null),
+  finishedAt: Date.now(), updatedAt: prev.updatedAt ?? 0,
+}))
+
+/** Save where the reader is. Leaving the end of a book that was unmarked there
+ *  lets the position decide again, so reading to the end counts anew. */
+export const savePosition = (bookId, patch) => saveState(bookId, prev =>
+  prev.finished === false && !atEnd({ ...prev, ...patch })
+    ? { ...patch, finished: null, finishedAt: Date.now() } : patch)
 
 /** Ask the browser to keep our data (prevents storage eviction, esp. iOS). */
 export async function requestPersistence() {

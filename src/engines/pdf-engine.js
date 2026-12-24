@@ -24,6 +24,8 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
   container.append(scroll)
 
   let current = clampPage(page, total)
+  // the last page is the end of the book, as in the other engines
+  const fractionNow = () => current >= total ? 1 : (current - 1) / total
   let scaleDelta = 1.0   // relative to fit-page
   let rendering = false
   let queued = null      // page number queued behind an in-flight render
@@ -184,7 +186,7 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
       current = showPage
       clearSearchHits() // matches refer to the previous page
       onPage?.({
-        page: current, total, fraction: (current - 1) / total,
+        page: current, total, fraction: fractionNow(),
         label: `${current} / ${total}`,
       })
     } finally {
@@ -346,7 +348,7 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
     getPages: () => ({ page: current, total }),
     goToPage: n => render(clampPage(n, total)).catch(() => {}),
     goToFraction: f => render(clampPage(Math.round(f * total) + 1, total)).catch(() => {}),
-    getLocation: () => ({ page: current, fraction: (current - 1) / total }),
+    getLocation: () => ({ page: current, fraction: fractionNow() }),
     setTheme: t => { scroll.style.background = t.bg }, // page canvas stays paper-white
     adjustFont: delta => { scaleDelta = clampScale(scaleDelta * (delta > 0 ? 1.2 : 1 / 1.2)); render().catch(() => {}) },
     fontScale: () => scaleDelta,

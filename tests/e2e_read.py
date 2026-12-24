@@ -1165,6 +1165,28 @@ def devices(p):
     _sync_do(a, '#sync-restore', 'Restored 0 books')
     ok('and catches up on restore', fraction(a) == newest)
 
+    # the finished mark syncs apart from the position
+    finished = lambda page: page.evaluate(IDB, ['state', 'epub', 'state', None]).get('finished')
+    tick = lambda page: page.locator('.book-card').filter(has_text='Everyread').locator('.card-finish').click()
+    def hover_tick(page):
+        page.locator('.book-card').filter(has_text='Everyread').hover()
+        tick(page)
+        page.wait_for_timeout(400)
+    hover_tick(a)
+    ok('marked on the first device', finished(a) is True and fraction(a) == newest)
+    read(b, 1) # B's position is the newer one, A's mark still counts
+    further = fraction(b)
+    _sync_do(a, '#sync-backup', 'Backed up 2 books')
+    _sync_do(b, '#sync-backup', 'Backed up 2 books')
+    _sync_do(b, '#sync-restore', 'Restored 0 books')
+    ok('the finished mark reaches a device that read on', finished(b) is True and fraction(b) == further)
+    hover_tick(b)
+    _sync_do(b, '#sync-backup', 'Backed up 2 books')
+    _sync_do(a, '#sync-backup', 'Backed up 2 books')
+    _sync_do(a, '#sync-restore', 'Restored 0 books')
+    ok('and so does removing it', not finished(a)
+       and a.locator('.book-card.finished').filter(has_text='Everyread').count() == 0)
+
     # highlights made on both; one deleted on A while B still has it
     mark(b, 'from-B')
     _sync_do(b, '#sync-backup', 'Backed up 2 books')
@@ -2656,10 +2678,97 @@ def awake(p):
     print(f'AWAKE: {len(PASS) - pass_before} checks passed')
 
 
+def finished(p):
+    """The Finished section: by hand, by reading to the end, folded, searched."""
+    print('\n[finished] finished books')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    page = browser.new_page()
+    page.goto(BASE, wait_until='networkidle')
+    for i, f in enumerate((EPUB, PDF)):
+        page.set_input_files('#file-input', f)
+        page.wait_for_function('n => document.querySelectorAll(".book-card").length > n', arg=i)
+    done = lambda: page.locator('.finished-heading ~ .book-card .book-title').all_inner_texts()
+    state = lambda fmt: page.evaluate(IDB, ['state', fmt, 'state', None]) or {}
+    card = lambda text: page.locator('.book-card').filter(has_text=text)
+    def tick(text):
+        card(text).hover()
+        card(text).locator('.card-finish').click()
+        page.wait_for_timeout(400)
+    def read(text, *keys):
+        card(text).click()
+        page.wait_for_selector('#reader-view[data-ready]', timeout=10000)
+        page.wait_for_timeout(500)
+        for k in keys:
+            page.keyboard.press(k)
+            page.wait_for_timeout(800)
+        page.keyboard.press('Escape')
+        page.wait_for_selector('#library-view:not([hidden])')
+        page.wait_for_timeout(400)
+
+    ok('no section without finished books', page.locator('.finished-heading').count() == 0)
+    read('Everyread', 'ArrowRight')
+    before = state('epub')
+    ok('the banner offers the book being read', visible(page, '#continue-reading'))
+    tick('Everyread')
+    ok('marking moves it to the section', done() == ['Everyread Test Book']
+       and page.locator('.finished-heading').inner_text() == 'Finished (1)')
+    ok('without opening it', not visible(page, '#reader-view'))
+    ok('its position stays', all(state('epub')[k] == before[k] for k in ('fraction', 'updatedAt', 'movedAt')))
+    ok('the banner skips it', not visible(page, '#continue-reading'))
+    page.screenshot(path=f'{SHOTS}/finished-desktop.png')
+
+    page.locator('.finished-heading').click()
+    page.wait_for_timeout(300)
+    ok('folded', done() == [] and page.locator('.book-card').count() == 1)
+    page.reload(wait_until='networkidle')
+    page.wait_for_selector('.finished-heading')
+    ok('still folded after a reload, and not reopened', done() == [] and not visible(page, '#reader-view'))
+    page.fill('#library-search', 'everyread')
+    page.wait_for_timeout(400)
+    ok('a search finds it anyway', done() == ['Everyread Test Book'])
+    page.fill('#library-search', '')
+    page.wait_for_timeout(400)
+    page.locator('.finished-heading').click()
+    page.wait_for_timeout(300)
+    tick('Everyread')
+    ok('unmarking moves it back', page.locator('.finished-heading').count() == 0)
+
+    read('test-doc', 'ArrowRight')
+    ok('reading to the last page finishes a book', done() == ['test-doc'], str(done()))
+    read('test-doc', 'ArrowLeft')
+    ok('paging back later keeps it', done() == ['test-doc'] and state('pdf')['fraction'] == 0)
+    read('test-doc', 'ArrowRight')
+    tick('test-doc')
+    ok('unmarked at the end stays unmarked', done() == [])
+    read('test-doc')
+    ok('also after opening it', done() == [])
+    read('test-doc', 'ArrowLeft', 'ArrowRight')
+    ok('reading to the end again finishes it', done() == ['test-doc'])
+
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.select_option('#ui-lang-select', 'he')
+    page.wait_for_timeout(400)
+    page.screenshot(path=f'{SHOTS}/finished-hebrew.png')
+    ok('the section is translated', 'שסיימתי' in page.locator('.finished-heading').inner_text())
+    browser.close()
+
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    page = browser.new_page(**p.devices['iPhone 13'])
+    page.goto(BASE, wait_until='networkidle')
+    page.set_input_files('#file-input', EPUB)
+    page.wait_for_selector('.book-card')
+    page.locator('.card-finish').tap()
+    page.wait_for_selector('.book-card.finished')
+    ok('touch: ✓ works without hover', not visible(page, '#reader-view'))
+    page.screenshot(path=f'{SHOTS}/finished-mobile.png')
+    browser.close()
+    print(f'FINISHED: {len(PASS) - pass_before} checks passed')
+
+
 def main():
     global pass_before
     journeys = [desktop, mobile, upgrade, duplicates, sync, devices, autosync, signin, intake, resume,
-                language, storage, turning, typography, pages, goto, back, awake]
+                language, storage, turning, typography, pages, goto, back, awake, finished]
     wanted = sys.argv[2:]
     unknown = set(wanted) - {j.__name__ for j in journeys}
     if unknown:

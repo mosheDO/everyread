@@ -121,18 +121,30 @@ select {
 .progress-track { height: 4px; background: rgba(128,128,128,.22); border-radius: 2px; margin-top: 8px; overflow: hidden; }
 .progress-fill { height: 100%; background: var(--accent); border-radius: 2px; width: 0; }
 
-.card-delete {
+.card-delete, .card-finish {
   position: absolute; top: 6px; inset-inline-end: 6px;
   background: rgba(10,12,18,.8); border: none; color: var(--fg-dim);
   width: 30px; height: 30px; border-radius: 50%; cursor: pointer; display: none;
   font-size: 15px; line-height: 1;
 }
-.book-card:hover .card-delete { display: block; }
+.card-finish { inset-inline: 6px auto; }
+.book-card:hover :is(.card-delete, .card-finish), .card-finish:focus-visible { display: block; }
+.card-finish:hover { color: var(--accent); }
+.book-card.finished .card-finish { display: block; background: var(--accent); color: #221a10; font-weight: 700; }
 .card-delete:hover { color: var(--danger); }
 /* no hover on touch — always offer the affordance there */
 @media (pointer: coarse) {
-  .book-card .card-delete { display: block; opacity: .8; }
+  .book-card :is(.card-delete, .card-finish) { display: block; opacity: .8; }
 }
+
+.finished-heading {
+  grid-column: 1 / -1; padding: 10px 0 2px; text-align: start; cursor: pointer;
+  background: none; border: none; color: var(--fg-dim); font: inherit; font-size: 14px; font-weight: 600;
+}
+.finished-heading::before { content: '▾'; display: inline-block; width: 1.3em; }
+.finished-heading[aria-expanded="false"]::before { transform: rotate(-90deg); }
+[dir="rtl"] .finished-heading[aria-expanded="false"]::before { transform: rotate(90deg); }
+.finished-heading:disabled { cursor: default; }
 
 /* ---------- reader shell ---------- */
 .reader-bar .reader-title {
