@@ -237,8 +237,9 @@ End-to-end browser suite — **313 checks, seventeen journeys**:
 the same keys and that every key used in the app exists.
 
 **Update resilience:** the service worker uses `skipWaiting` + `clientsClaim`
-(new builds take over after one reload) and the app shows an update toast when
-a new version is waiting. The database releases its connection on
+and the page reloads by itself once a new build is installed, then says that it
+was updated. The version (date and id of the commit) is at the bottom of the
+settings tab and of the Drive sync window, to compare devices. The database releases its connection on
 `versionchange` so schema upgrades are never blocked by an old tab.
 
 ```bash

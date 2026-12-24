@@ -1,7 +1,15 @@
+import { execSync } from 'node:child_process'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
+// date and id of the last commit, shown in the app
+let version = 'dev'
+try {
+  version = execSync('git show -s --abbrev=7 --format="%cs · %h"', { encoding: 'utf8' }).trim()
+} catch { /* built outside a git checkout */ }
+
 export default defineConfig({
+  define: { __APP_VERSION__: JSON.stringify(version) },
   // GitHub Pages serves the app under /everyread/ — all assets, the
   // manifest and the service worker must resolve beneath that prefix
   base: '/everyread/',
