@@ -2516,7 +2516,11 @@ def goto(p):
     print('\n[goto] go to page + current chapter')
     browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
     LABEL = "() => document.querySelector('#seek-label').textContent"
-    CURRENT = """() => [...document.querySelectorAll('#toc-wrap [aria-current]')].map(e => e.textContent)"""
+    CURRENT = """() => [...document.querySelectorAll('#toc-wrap [aria-current]')].map(e => {
+        const c = e.cloneNode(true); c.querySelector('.toc-page')?.remove(); return c.textContent })"""
+    # the page shown beside each entry (null = none)
+    TOC_PAGES = """() => [...document.querySelectorAll('#toc-wrap a')].map(e =>
+        +e.querySelector('.toc-page')?.textContent || null)"""
     errors = []
 
     def open_book(file, lang='en', **settings):
@@ -2598,15 +2602,73 @@ def goto(p):
        page.input_value('#search-input') == 'lazy dog' and page.evaluate(LABEL) == before)
     ctx.close()
 
+    # ---- page numbers in Contents: each is the page its entry leads to ----
+    import io, re, zipfile
+    buf = io.BytesIO() # chapter 2 gets sub-headings in the middle, one of them broken
+    with zipfile.ZipFile(EPUB) as src, zipfile.ZipFile(buf, 'w') as out:
+        for item in src.infolist():
+            data = src.read(item)
+            if item.filename.endswith('chapter2.xhtml'):
+                parts = data.decode().split('<p')
+                for i, at in enumerate((len(parts) // 2, len(parts) - 1)): parts[at] = f' id="s{i}"' + parts[at]
+                data = '<p'.join(parts).encode()
+            if item.filename.endswith('nav.xhtml'):
+                data, n = re.subn(r'(<a href="chapter2.xhtml">[^<]*</a>)', r'\1<ol>' + ''.join(
+                    f'<li><a href="chapter2.xhtml#{s}">Part {s} with a rather long title that has to wrap on a phone</a></li>'
+                    for s in ('s0', 's1', 'gone')) + '</ol>', data.decode(), count=1)
+                assert n == 1
+                data = data.encode()
+            out.writestr(item, data)
+    nested = {'name': 'nested.epub', 'mimeType': 'application/epub+zip', 'buffer': buf.getvalue()}
+    for name, file, lang in (('English', EPUB, 'en'), ('Hebrew', HEBREW, 'he'), ('sub-headings', nested, 'en')):
+        ctx, page = open_book(file, lang)
+        def landings():
+            counted(page)
+            contents(page)
+            shown, landed = page.evaluate(TOC_PAGES), []
+            page.keyboard.press('Escape')
+            for i in range(len(shown)):
+                contents(page)
+                page.evaluate("i => document.querySelectorAll('#toc-wrap a')[i].click()", i)
+                page.wait_for_timeout(700)
+                landed.append(numbers(page)[0])
+            return shown, landed
+        shown, landed = landings()
+        ok(f'{name}: Contents numbers are the pages they lead to', shown == landed and len(set(shown)) > 2, f'{shown} {landed}')
+        if name == 'sub-headings':
+            ok('sub-headings have pages of their own', shown[1] < shown[2] < shown[3] and shown[4] == shown[1], str(shown))
+            contents(page)
+            page.wait_for_timeout(300)
+            page.screenshot(path=os.path.join(SHOTS, 'toc-pages.png'))
+            page.locator('#sheet-tabs button[data-tab="settings"]').tap()
+            for _ in range(3): page.locator('#font-inc').tap()
+            page.keyboard.press('Escape')
+            page.wait_for_timeout(1500)
+            bigger, landed = landings()
+            ok('bigger text: new numbers, still right', bigger == landed and bigger[-1] > shown[-1], f'{bigger} {landed}')
+            page.evaluate("document.querySelector('#back-btn').click()")
+            page.wait_for_selector('.book-card')
+            page.locator('.book-card').first.tap()
+            page.wait_for_selector('#reader-view[data-ready]')
+            counted(page)
+            contents(page)
+            ok('reopened: the numbers are there', page.evaluate(TOC_PAGES) == bigger)
+        ctx.close()
+
     # ---- chapter numbers, no numbers ----
     ctx, page = open_book(EPUB, **{'page-numbers': 'chapter'})
     _, total = counted(page)
     go(page, total)
+    contents(page)
+    ok('chapter mode: no numbers in Contents', set(page.evaluate(TOC_PAGES)) == {None})
+    page.keyboard.press('Escape')
     ok('chapter mode goes within the chapter', numbers(page) == (total, total), f'{total}')
     ctx.close()
     ctx, page = open_book(EPUB, **{'page-numbers': 'off'})
     go(page, 70)
     f = page.evaluate(FRACTION)
+    contents(page)
+    ok('numbers off: none in Contents', set(page.evaluate(TOC_PAGES)) == {None})
     ok('numbers off: goes to a percentage', page.locator('#goto-total').text_content() == '%' and 0.6 < f < 0.85, f'{f:.2f}')
     ctx.close()
 
@@ -2641,6 +2703,9 @@ def goto(p):
     # ---- PDF + plain text ----
     ctx, page = open_book({'name': 'outline.pdf', 'mimeType': 'application/pdf', 'buffer': outline_pdf()})
     page.wait_for_function("() => document.querySelectorAll('.pdf-toc-item').length === 3")
+    contents(page)
+    ok('PDF: Contents shows the outline pages', page.evaluate(TOC_PAGES) == [1, 2, 4], str(page.evaluate(TOC_PAGES)))
+    page.keyboard.press('Escape')
     marks = []
     for n in range(1, 7):
         go(page, n)

@@ -9,12 +9,12 @@ import { countPages } from './page-counter.js'
 import { tf } from '../i18n.js'
 
 const DEFAULT_LINE_HEIGHT = 1.55
-const LAYOUT_VERSION = 1 // raise when a layout change makes saved page counts wrong
+const LAYOUT_VERSION = 2 // raise when saved page counts become wrong or change shape
 
 /**
  * Open a book file in a container.
  * Returns an engine handle:
- *   { metadata, getTOC, prev, next, goLeft, goRight, isRTL, goTo, goToFraction, getPages, goToPage, setTheme, adjustFont, setTypography,
+ *   { metadata, getTOC, prev, next, goLeft, goRight, isRTL, goTo, goToFraction, getPages, goToPage, getTOCPage, setTheme, adjustFont, setTypography,
  *     search, selectMatch, clearSearch, addAnnotation, deleteAnnotation,
  *     getLocation, initTTS, getTTS, destroy, engineKind: 'foliate' }
  * Callbacks: onRelocate, onCenterTap, onKeydown (keys pressed in the book),
@@ -305,6 +305,17 @@ export async function createFoliateReader({
   }
   sweep()
 
+  // ---- Contents entries: which section each one leads to ----
+  const flatHrefs = items => (items ?? []).flatMap(it => [it.href, ...flatHrefs(it.subitems)])
+  const tocHrefs = flatHrefs(book.toc).filter(Boolean)
+  const tocSections = new Map()
+  for (const href of tocHrefs) {
+    try {
+      const index = (await book.resolveHref(href))?.index
+      if (book.sections[index]) tocSections.set(href, index)
+    } catch { /* leads nowhere */ }
+  }
+
   // ---- progress + page numbers ----
   // Modes: 'book' (pages of the whole book), 'chapter' (pages of this chapter),
   // 'off'. A page is one screenful: every turn adds exactly 1. Book numbers
@@ -316,7 +327,8 @@ export async function createFoliateReader({
   // counts belong to one layout: page size + everything that reflows text
   const MAX_LAYOUTS = 6
   const countsByLayout = new Map(Object.entries(pageCounts ?? {}))
-  let layout = '', counts = null, counting = null
+  // counts: pages per section; starts: where Contents entries begin (page-counter.js)
+  let layout = '', counts = null, starts = {}, counting = null
   const layoutKey = () => {
     const { width, height } = view.getBoundingClientRect()
     return [LAYOUT_VERSION, Math.round(width), Math.round(height),
@@ -324,7 +336,7 @@ export async function createFoliateReader({
   }
   const keepCounts = () => {
     countsByLayout.delete(layout) // re-insert as the most recent
-    countsByLayout.set(layout, counts)
+    countsByLayout.set(layout, { counts, starts })
     while (countsByLayout.size > MAX_LAYOUTS)
       countsByLayout.delete(countsByLayout.keys().next().value)
     onPageCounts?.(Object.fromEntries(countsByLayout))
@@ -336,7 +348,7 @@ export async function createFoliateReader({
       layout = key
       counting?.abort()
       counting = null
-      counts = countsByLayout.get(key) ?? null
+      ;({ counts, starts } = countsByLayout.get(key) ?? { counts: null, starts: {} })
     }
     if (counts || counting || pnMode !== 'book') return
     const run = counting = new AbortController()
@@ -344,13 +356,13 @@ export async function createFoliateReader({
     setTimeout(async () => {
       if (run.signal.aborted) return
       const result = await countPages({
-        file, view, signal: run.signal,
+        file, view, signal: run.signal, hrefs: tocHrefs,
         setup: r => { setLayout(r); r.setStyles(contentCSS()) },
         busy: () => view.renderer?.locked,
       }).catch(e => { console.error('everyread: page count failed', e); return null })
       if (run.signal.aborted || !result) return
       counting = null
-      counts = result
+      ;({ counts, starts } = result)
       keepCounts()
       if (lastRelocate) report()
     }, 300)
@@ -370,6 +382,14 @@ export async function createFoliateReader({
       keepCounts()
     }
     return { page: sum(counts.slice(0, index)) + current, total: sum(counts) }
+  }
+  /** The page a Contents entry leads to, in book numbers; null = no number. */
+  const getTOCPage = href => {
+    const index = tocSections.get(href)
+    if (pnMode !== 'book' || index == null) return null
+    if (!canSetTypography) return index + 1
+    if (!counts?.[index]) return null
+    return sum(counts.slice(0, index)) + Math.min(starts[href] ?? 1, counts[index])
   }
   const pageLabel = () => {
     const p = getPages()
@@ -479,6 +499,7 @@ export async function createFoliateReader({
     goToFraction: frac => view.goToFraction(frac),
     getPages,
     goToPage,
+    getTOCPage,
     // jump to a search match and select it on the page
     selectMatch: cfi => view.select(cfi),
     deselect: () => view.deselect(),

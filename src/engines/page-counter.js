@@ -9,13 +9,16 @@ const idle = () => new Promise(r => globalThis.requestIdleCallback
   ? requestIdleCallback(r, { timeout: 200 }) : setTimeout(r, 16))
 
 /**
- * Resolves to an array of page counts, one per section (0 = not part of the
- * reading order, or unreadable), or null when aborted.
+ * Resolves to { counts, starts }, or null when aborted.
+ *   counts: pages per section (0 = not part of the reading order, or unreadable)
+ *   starts: { href: page within its section } for the given hrefs; left out when
+ *           that is the section's first page
  *   view:  the reading <foliate-view> (gives the size and place in the page)
  *   setup: applies the reading view's layout attributes and styles
+ *   hrefs: places in the book (Contents entries) to find the page of
  *   busy:  true while the reader is turning a page — counting waits
  */
-export async function countPages({ file, view, setup, busy, signal }) {
+export async function countPages({ file, view, setup, busy, signal, hrefs = [] }) {
   // its own copy of the book: chapters share resources (images, fonts), and
   // releasing them here must not take them away from the page being read
   const book = await makeBook(file)
@@ -30,7 +33,15 @@ export async function countPages({ file, view, setup, busy, signal }) {
   try {
     await twin.open(book)
     setup(twin.renderer)
-    const counts = []
+    const counts = [], starts = {}
+    const targets = new Map() // section index -> [{ href, anchor }]
+    for (const href of new Set(hrefs)) {
+      try {
+        const { index, anchor } = await book.resolveHref(href)
+        if (!targets.has(index)) targets.set(index, [])
+        targets.get(index).push({ href, anchor })
+      } catch { /* leads nowhere */ }
+    }
     for (const [index, section] of book.sections.entries()) {
       counts[index] = 0
       if (section.linear === 'no') continue
@@ -49,11 +60,19 @@ export async function countPages({ file, view, setup, busy, signal }) {
         }
         // the paginator adds a blank page before and after each chapter
         counts[index] = Math.max(0, twin.renderer.pages - 2)
+        // go to each entry as a tap on it would, and see which page that is
+        for (const { href, anchor } of targets.get(index) ?? []) {
+          if (signal.aborted) return null
+          try {
+            await twin.renderer.goTo({ index, anchor })
+            if (twin.renderer.page > 1) starts[href] = twin.renderer.page
+          } catch { /* counts as the start of the section */ }
+        }
       } catch (e) {
         console.warn(`everyread: could not count the pages of section ${index}`, e)
       }
     }
-    return signal.aborted ? null : counts
+    return signal.aborted ? null : { counts, starts }
   } finally {
     try { twin.close() } catch { /* never finished opening */ }
     twin.remove()

@@ -338,6 +338,7 @@ async function openBook(id) {
     if (!sliderDragging) slider.value = Math.round((d.fraction ?? 0) * 1000)
     markCurrentChapter(d.tocHref)
     updateGoto()
+    showTocPages()
     persist({ fraction: d.fraction ?? 0, locator: d.locator ?? null, page: d.page ?? null,
               readSeconds: Math.round(readSeconds), pageCounts })
     refreshBookmarkIcon()
@@ -595,7 +596,7 @@ function selectSheetTab(tab) {
     b.classList.toggle('active', b.dataset.tab === tab)
   for (const [name, panel] of Object.entries(SHEET_PANELS))
     panel.hidden = name !== tab
-  if (tab === 'toc') { updateGoto(true); scrollToCurrentChapter() }
+  if (tab === 'toc') { updateGoto(true); showTocPages(); scrollToCurrentChapter() }
   if (tab === 'quotes') renderQuotes()
   if (tab === 'bookmarks') renderBookmarks()
 }
@@ -1206,6 +1207,25 @@ async function buildTOC() {
     console.error('everyread: failed to build TOC', e)
     showTocEmpty()
   }
+  showTocPages()
+}
+/** Page numbers beside the entries: book pages only, and only real ones —
+ *  none while the pages are being counted, or when numbers are off. */
+function showTocPages() {
+  if (!engine || SHEET_PANELS.toc.hidden || readerSheet.hidden) return
+  const show = (row, page) => {
+    let el = row.querySelector('.toc-page')
+    if (page == null) return el?.remove()
+    if (!el) {
+      el = document.createElement('small')
+      el.className = 'toc-page'
+      row.append(el)
+    }
+    if (el.textContent !== String(page)) el.textContent = page
+  }
+  for (const { el, page } of pdfTocRows) show(el, pageNumberMode() === 'off' ? null : page)
+  for (const a of tocView?.element.querySelectorAll('a[href]') ?? [])
+    show(a, engine.getTOCPage(a.getAttribute('href')))
 }
 /** Mark the chapter being read. The list may be built after the first position
  *  is known, so the place is remembered. */
