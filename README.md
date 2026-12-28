@@ -95,6 +95,9 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   "continue reading" banner for the most recent unfinished book. Books read to
   the end move to a foldable **Finished** section; the ✓ on a card marks or
   unmarks one by hand. The mark syncs with Drive.
+- **Share or download a book**: ⤓ on a card, or *Book file* in the Aa tab, gives
+  the original file back under a readable name. Share appears only where the
+  browser can share that kind of file; Download works for all of them.
 - **Receiving books from the OS**: on Android, share a book file to Everyread
   (Files → long-press → **Share → Everyread**) and it imports automatically —
   the service worker catches the share without any server. On desktop Chrome
@@ -173,7 +176,7 @@ The suite uses a fake Google. To check sync against the **real** Drive, run
 `http://localhost:5173/everyread/tests/drive_live.html` and sign in: it tries
 every operation in a temporary “Everyread test” folder.
 
-End-to-end browser suite — **313 checks, seventeen journeys**:
+End-to-end browser suite — **405 checks, twenty-one journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -232,6 +235,11 @@ End-to-end browser suite — **313 checks, seventeen journeys**:
   double-tapped arrow, and while a book is still loading
 - *awake*: the screen lock is held while reading and released when idle, closed
   or refused
+- *finished*: the Finished section — marking by hand, reading to the end,
+  folding and searching
+- *export*: author names in every form an EPUB can give them, repair of ones
+  stored wrongly before; downloading and sharing a book from its card and from
+  the reader, including cancelled and refused shares (the share sheet is stubbed)
 
 `node tests/check_i18n.mjs` (also run in CI) verifies that every language has
 the same keys and that every key used in the app exists.

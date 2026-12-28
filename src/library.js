@@ -22,7 +22,7 @@ const COLLAPSED = 'everyread-finished-collapsed'
 
 let openHandler = null
 
-export function initLibrary({ onOpen, onDelete, onFinish }) {
+export function initLibrary({ onOpen, onDelete, onFinish, onFile }) {
   openHandler = onOpen
   fileInput.addEventListener('change', async () => {
     await importFiles(fileInput.files)
@@ -58,6 +58,7 @@ export function initLibrary({ onOpen, onDelete, onFinish }) {
     const card = e.target.closest('.book-card')
     if (!card) return
     if (del) return onDelete(card.dataset.id)
+    if (e.target.closest('.card-file')) return onFile(card.dataset.id)
     if (finish) return onFinish(card.dataset.id, !card.classList.contains('finished'))
     onOpen(card.dataset.id)
   })
@@ -269,7 +270,12 @@ function bookCard(b, state) {
   finish.title = finished ? t('mark_unfinished') : t('mark_finished')
   finish.setAttribute('aria-pressed', String(finished))
 
-  card.append(coverWrap, title, author, track, finish, del)
+  const file = document.createElement('button')
+  file.className = 'card-file'
+  file.textContent = '⤓'
+  file.title = t('share_or_download')
+
+  card.append(coverWrap, title, author, track, finish, file, del)
   return card
 }
 

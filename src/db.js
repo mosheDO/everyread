@@ -4,6 +4,7 @@
 // Books live on-device. Nothing ever leaves it (until optional sync is added).
 
 import * as filestore from './filestore.js'
+import { textOf, authorText } from './names.js'
 
 const DB_NAME = 'everyread'
 const VERSION = 4
@@ -176,6 +177,20 @@ export async function backfillHashes() {
       await tx('books', 'readwrite', s => s.put({ ...b, sha256: sha }))
     } catch { /* unreadable blob — leave unhashed */ }
   }
+}
+
+/** Earlier versions stored some titles and authors as foliate-js objects, which
+ *  showed as "[object Object]": make them text. */
+export async function repairNames() {
+  await tx('books', 'readwrite', s => {
+    const req = s.getAll()
+    req.onsuccess = () => {
+      for (const b of req.result) {
+        if (typeof b.title === 'string' && typeof b.author === 'string') continue
+        s.put({ ...b, title: textOf(b.title) || 'book', author: authorText(b.author) })
+      }
+    }
+  })
 }
 
 export async function listBooks() {

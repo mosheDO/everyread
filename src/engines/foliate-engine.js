@@ -7,6 +7,7 @@ import { Overlayer } from '../vendor/foliate-js/overlayer.js'
 import { FootnoteHandler } from '../vendor/foliate-js/footnotes.js'
 import { countPages } from './page-counter.js'
 import { tf } from '../i18n.js'
+import { textOf, authorText } from '../names.js'
 
 const DEFAULT_LINE_HEIGHT = 1.55
 const LAYOUT_VERSION = 2 // raise when saved page counts become wrong or change shape
@@ -478,10 +479,8 @@ export async function createFoliateReader({
   return {
     engineKind: 'foliate',
     metadata: {
-      title: book?.metadata?.title,
-      author: Array.isArray(book?.metadata?.author)
-        ? book.metadata.author.map(a => a?.name ?? a).join(', ')
-        : book?.metadata?.author,
+      title: textOf(book?.metadata?.title),
+      author: authorText(book?.metadata?.author),
     },
     async getCover() { return book?.getCover?.() ?? null },
     getTOC() { return book?.toc ?? [] },

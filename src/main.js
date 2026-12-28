@@ -9,6 +9,7 @@ import { ensureToken, forgetToken, getUserEmail, hasToken, preloadGis } from './
 import { backupToDrive, restoreFromDrive, pullFromDrive, deleteFromDrive, isFurther } from './sync.js'
 import * as googleConfig from './config.js'
 import { handleBack } from './back.js'
+import { bookFile, canShare, saveFile } from './book-file.js'
 import { createWakeLock } from './wake-lock.js'
 import { FONTS, loadFont } from './fonts.js'
 import { isPremium } from './premium.js'
@@ -211,6 +212,7 @@ let refreshReadingTime = null // redraws the reading-time row (set by openBook)
 initLibrary({
   onOpen: openBook,
   onDelete: askRemoveBook,
+  onFile: openFileModal,
   onFinish: async (id, on) => {
     await db.setFinished(id, on)
     await render()
@@ -226,6 +228,7 @@ const wakeLock = createWakeLock({ busy: () => ttsPlaying })
 /** Close the topmost open thing; the book itself comes last. */
 function closeTopLayer() {
   if (!pageGuide.hidden) closePageGuide()
+  else if (!fileModal.hidden) closeFileModal()
   else if (!dictPop.hidden) closeDictPop()
   else if (!footnotePop.hidden) closeFootnotePop()
   else if (!readerSheet.hidden) closeSheet()
@@ -235,7 +238,7 @@ function closeTopLayer() {
 }
 const syncBack = handleBack({
   onBack: closeTopLayer,
-  isOpen: () => !readerView.hidden || !syncModal.hidden || !removeModal.hidden,
+  isOpen: () => !readerView.hidden || !syncModal.hidden || !removeModal.hidden || !fileModal.hidden,
 })
 
 async function pickEngine(file, format) {
@@ -555,6 +558,10 @@ function onReaderKeydown(e) {
   if (!pageGuide.hidden) {
     if (e.key === 'Escape') { e.preventDefault(); closePageGuide() }
     return // the guide covers the page: don't turn it underneath
+  }
+  if (!fileModal.hidden) { // likewise; its buttons get their keys
+    if (e.key === 'Escape') { e.preventDefault(); closeFileModal() }
+    return
   }
   // typing in a field: arrows and spaces belong to it
   if (e.key !== 'Escape' && e.target.closest?.('input:not([type="range"]), select')) return
@@ -1006,12 +1013,7 @@ function exportQuotes() {
     }
   }
   const blob = new Blob([lines.join('\n')], { type: 'text/markdown' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `everyread-quotes-${title.replace(/[^\w-]+/g, '_')}.md`
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 5000)
+  saveFile(blob, `everyread-quotes-${title.replace(/[^\w-]+/g, '_')}.md`)
 }
 
 async function renderBookmarks() {
@@ -1573,6 +1575,64 @@ removeBothBtn.addEventListener('click', async () => {
   if (removing === book) closeRemoveModal()
 })
 
+// ---------- sharing or downloading a book's file ----------
+const fileModal = document.getElementById('file-modal')
+const fileTitle = document.getElementById('file-title')
+const fileShareBtn = document.getElementById('file-share')
+const fileDownloadBtn = document.getElementById('file-download')
+const fileStatus = document.getElementById('file-status')
+let outgoing = null // the file the window offers
+let fileRequest = 0
+
+async function openFileModal(id) {
+  const request = ++fileRequest
+  const book = await db.getBook(id)
+  if (!book) return
+  // read it before offering the buttons: browsers only open the share sheet
+  // directly after a tap
+  const file = await bookFile(book).catch(e => {
+    console.error('everyread: could not read the book file', e)
+    return null
+  })
+  if (request !== fileRequest) return
+  if (!file) return showAppToast(t('file_missing'))
+  outgoing = file
+  fileTitle.textContent = book.title
+  fileStatus.textContent = ''
+  fileShareBtn.hidden = !canShare(file)
+  fileDownloadBtn.classList.toggle('primary', fileShareBtn.hidden)
+  if (!readerSheet.hidden) closeSheet()
+  fileModal.hidden = false
+  syncBack()
+}
+function closeFileModal() {
+  outgoing = null
+  fileModal.hidden = true
+  syncBack()
+}
+document.getElementById('file-open').addEventListener('click', () => {
+  if (activeBookId != null) openFileModal(activeBookId)
+})
+document.getElementById('file-cancel').addEventListener('click', closeFileModal)
+fileModal.addEventListener('click', e => { if (e.target === fileModal) closeFileModal() })
+
+fileDownloadBtn.addEventListener('click', () => {
+  saveFile(outgoing, outgoing.name)
+  closeFileModal()
+})
+fileShareBtn.addEventListener('click', async () => {
+  const file = outgoing
+  fileShareBtn.disabled = true // a second share while one is open is refused
+  fileStatus.textContent = ''
+  try {
+    await navigator.share({ files: [file] })
+    if (outgoing === file) closeFileModal()
+  } catch (e) {
+    // AbortError: the reader closed the share sheet
+    if (e?.name !== 'AbortError' && outgoing === file) fileStatus.textContent = t('share_failed')
+  } finally { fileShareBtn.disabled = false }
+})
+
 // ---------- reading streak display ----------
 const statsRow = document.getElementById('stats-streak')
 const fmtMinutes = s => {
@@ -1739,7 +1799,9 @@ markActivePageMode()
 refreshUiText()
 noticeUpdate()
 db.requestPersistence()
-render()
+db.repairNames()
+  .catch(e => console.error('everyread: repairing book names failed', e))
+  .then(render)
 syncBtn.hidden = !isPremium() // premium preview: visible to all until licensing lands
 pickUpSharedFiles()
 // Background upkeep waits until the reader's own book is open: move legacy

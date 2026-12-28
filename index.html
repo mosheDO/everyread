@@ -206,6 +206,10 @@
             </div>
           </div>
           <div class="setting-row">
+            <span class="setting-label" data-i18n="book_file">Book file</span>
+            <button id="file-open" class="btn small" data-i18n="share_or_download">Share or download</button>
+          </div>
+          <div class="setting-row">
             <span class="setting-label" data-i18n="guide_title">Turning pages</span>
             <button id="guide-open" class="btn small" data-i18n="guide_show">Show me how</button>
           </div>
@@ -253,6 +257,21 @@
         </div>
         <button id="remove-cancel" class="btn small" data-i18n="cancel">Cancel</button>
         <p id="remove-status" class="sync-status"></p>
+      </div>
+    </div>
+
+    <!-- getting a book's file out of the app -->
+    <div id="file-modal" hidden>
+      <div class="sync-card" role="dialog" aria-modal="true" aria-labelledby="file-heading">
+        <h3 id="file-heading" data-i18n="share_or_download">Share or download</h3>
+        <p id="file-title" class="sync-email" dir="auto"></p>
+        <p class="sync-sub" data-i18n="file_explain">The original book file, without your highlights and reading position.</p>
+        <div class="sync-actions">
+          <button id="file-share" class="btn primary" data-i18n="share">Share</button>
+          <button id="file-download" class="btn primary" data-i18n="download">Download</button>
+        </div>
+        <button id="file-cancel" class="btn small" data-i18n="cancel">Cancel</button>
+        <p id="file-status" class="sync-status" role="status"></p>
       </div>
     </div>
 

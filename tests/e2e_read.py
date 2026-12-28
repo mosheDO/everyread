@@ -12,7 +12,7 @@ Run 2 — mobile journey (iPhone 13 emulation: 390x844, DPR 3, touch):
 Usage:  python3 tests/e2e_read.py  [base_url] [journey ...]   (default: all)
 Requires: playwright (pip), chromium installed via `python3 -m playwright install chromium`
 """
-import os, sys, time
+import io, os, sys, time, zipfile
 
 from playwright.sync_api import sync_playwright
 
@@ -2982,10 +2982,170 @@ def finished(p):
     print(f'FINISHED: {len(PASS) - pass_before} checks passed')
 
 
+# ---------------------------------------------------------------- run 18: export
+def epub_variant(title, creators):
+    """The test EPUB with another title and other <dc:creator> elements."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(EPUB) as src, zipfile.ZipFile(out, 'w') as dst:
+        for item in src.infolist():
+            data = src.read(item)
+            if item.filename.endswith('.opf'):
+                data = (data.decode()
+                    .replace('<dc:title>Everyread Test Book<', f'<dc:title>{title}<')
+                    .replace('<dc:creator>Test Author</dc:creator>', creators)
+                    .replace('<metadata ', '<metadata xmlns:opf="http://www.idpf.org/2007/opf" ')).encode()
+            dst.writestr(item, data)
+    return out.getvalue()
+
+def export(p):
+    """Author names in every shape; sharing and downloading a book's file."""
+    print('\n[export] author names, share and download')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    ctx = browser.new_context(locale='en-US', viewport={'width': 1280, 'height': 900})
+    page = ctx.new_page()
+    page.set_default_timeout(15000)
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(BASE, wait_until='networkidle')
+    page.evaluate("() => localStorage.setItem('everyread-auto-resume', '0')")
+
+    one = epub_variant('One: a/b?', '<dc:creator opf:file-as="Zed, Ann" opf:role="aut">Ann Zed</dc:creator>')
+    two = epub_variant('Two', '<dc:creator opf:role="aut">Bob Young</dc:creator>'
+        '<dc:creator opf:role="aut" xml:lang="ja">Cy Xu</dc:creator>')
+    for i, data in enumerate((one, two)):
+        page.set_input_files('#file-input', files={
+            'name': f'{i}hash.epub', 'mimeType': '', 'buffer': data})
+        page.wait_for_function('n => document.querySelectorAll(".book-card").length > n', arg=i)
+    card = lambda text: page.locator('.book-card').filter(has_text=text)
+    author = lambda text: card(text).locator('.book-author').inner_text()
+    ok('one author with sort name and role', author('One') == 'Ann Zed', author('One'))
+    ok('two authors, one in another language', author('Two') == 'Bob Young, Cy Xu', author('Two'))
+
+    # what earlier versions stored
+    page.evaluate("""() => new Promise((res, rej) => {
+        const req = indexedDB.open('everyread')
+        req.onsuccess = () => {
+            const t = req.result.transaction('books', 'readwrite'), s = t.objectStore('books')
+            s.getAll().onsuccess = e => {
+                const b = e.target.result.find(b => b.title.startsWith('One'))
+                s.put({ ...b, author: { name: 'Ann Zed', sortAs: 'Zed, Ann', role: 'aut' } })
+            }
+            t.oncomplete = () => { req.result.close(); res() }
+            t.onerror = rej
+        }
+    })""")
+    page.reload(wait_until='networkidle')
+    page.wait_for_selector('.book-card')
+    ok('a book imported before is repaired', author('One') == 'Ann Zed', author('One'))
+    page.fill('#library-search', 'ann z')
+    page.wait_for_function("() => document.querySelectorAll('.book-card').length === 1")
+    ok('search finds it by author', card('One').count() == 1)
+    page.fill('#library-search', '')
+    page.select_option('#library-sort', 'author')
+    page.wait_for_function("() => document.querySelectorAll('.book-card').length === 2")
+    names = page.locator('.book-author').all_inner_texts()
+    ok('sorting by author works', names == ['Ann Zed', 'Bob Young, Cy Xu'], str(names))
+
+    # ---- download ----
+    def open_window():
+        card('One').hover()
+        card('One').locator('.card-file').click()
+        page.wait_for_selector('#file-modal:not([hidden])')
+    def download():
+        with page.expect_download() as info:
+            page.click('#file-download')
+        with open(info.value.path(), 'rb') as f:
+            return info.value.suggested_filename, f.read()
+    page.evaluate("() => { navigator.canShare = () => false }")
+    open_window()
+    ok('the card button opens the window, not the book', not visible(page, '#reader-view'))
+    ok('no Share where the browser cannot', not visible(page, '#file-share'))
+    page.screenshot(path=f'{SHOTS}/export-desktop.png')
+    name, data = download()
+    ok('download has a readable, safe name', name == 'One a b - Ann Zed.epub', name)
+    ok('download is the original file', data == one)
+    ok('the window closes after it', not visible(page, '#file-modal'))
+
+    # ---- share ----
+    page.evaluate("""() => {
+        window.shared = []
+        navigator.canShare = d => d.files?.length === 1
+        navigator.share = async d => {
+            const f = d.files[0]
+            shared.push({ name: f.name, type: f.type, size: f.size, tapped: navigator.userActivation.isActive })
+            if (window.refuse) throw new DOMException('no', window.refuse)
+        }
+    }""")
+    page.evaluate("() => { window.refuse = 'AbortError' }")
+    open_window()
+    page.click('#file-share')
+    page.wait_for_timeout(200)
+    ok('closing the share sheet changes nothing', visible(page, '#file-modal')
+       and page.locator('#file-status').inner_text() == '')
+    page.evaluate("() => { window.refuse = 'NotAllowedError' }")
+    page.click('#file-share')
+    page.wait_for_function("() => document.querySelector('#file-status').textContent")
+    ok('a refusal points to Download', 'Download' in page.locator('#file-status').inner_text()
+       and visible(page, '#file-download'))
+    page.evaluate("() => { window.refuse = null }")
+    page.click('#file-share')
+    page.wait_for_selector('#file-modal', state='hidden')
+    got = page.evaluate('() => shared.at(-1)')
+    ok('the book is shared, straight from the tap', got == {'name': 'One a b - Ann Zed.epub',
+       'type': 'application/epub+zip', 'size': len(one), 'tapped': True}, str(got))
+    open_window()
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#file-modal', state='hidden')
+    ok('Escape closes the window', visible(page, '#library-view'))
+
+    # ---- from the open book ----
+    card('One').click()
+    page.wait_for_selector('#reader-view[data-ready]')
+    def open_from_book():
+        show_bars(page)
+        page.click('#menu-btn')
+        page.click('#sheet-tabs [data-tab="settings"]')
+        page.click('#file-open')
+        page.wait_for_selector('#file-modal:not([hidden])')
+    open_from_book()
+    ok('the menu makes way for the window', not visible(page, '#reader-sheet'))
+    before = page.evaluate(FRACTION)
+    page.keyboard.press('ArrowRight')
+    page.wait_for_timeout(600)
+    ok('keys do not turn the page behind it', page.evaluate(FRACTION) == before)
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#file-modal', state='hidden')
+    ok('Escape leaves the book open', visible(page, '#reader-view'))
+    open_from_book()
+    ok('download from the open book', download() == ('One a b - Ann Zed.epub', one))
+    ok('no page errors during export', errors == [], str(errors[:1]))
+
+    # ---- phone, Hebrew ----
+    phone = browser.new_context(**p.devices['iPhone 13'], locale='he-IL').new_page()
+    phone.goto(BASE, wait_until='networkidle')
+    phone.set_input_files('#file-input', HEBREW)
+    phone.wait_for_selector('.book-card')
+    boxes = [phone.locator(f'.card-{b}').first.bounding_box() for b in ('delete', 'file', 'finish')]
+    boxes.sort(key=lambda b: b['x'])
+    ok('card buttons are shown on touch and do not overlap',
+       all(a['x'] + a['width'] <= b['x'] for a, b in zip(boxes, boxes[1:])), str(boxes))
+    phone.screenshot(path=f'{SHOTS}/export-card-mobile.png')
+    phone.evaluate("() => { navigator.canShare = () => true; navigator.share = async () => {} }")
+    phone.locator('.card-file').first.tap()
+    phone.wait_for_selector('#file-modal:not([hidden])')
+    phone.screenshot(path=f'{SHOTS}/export-mobile.png')
+    with phone.expect_download() as info:
+        phone.tap('#file-download')
+    ok('Hebrew names are kept', info.value.suggested_filename == 'ספר בדיקה - מחבר.epub',
+       info.value.suggested_filename)
+    browser.close()
+    print(f'EXPORT: {len(PASS) - pass_before} checks passed')
+
+
 def main():
     global pass_before
     journeys = [desktop, mobile, upgrade, duplicates, sync, devices, autosync, furthest, signin, intake, resume,
-                language, storage, turning, typography, pages, goto, back, awake, finished]
+                language, storage, turning, typography, pages, goto, back, awake, finished, export]
     wanted = sys.argv[2:]
     unknown = set(wanted) - {j.__name__ for j in journeys}
     if unknown:
