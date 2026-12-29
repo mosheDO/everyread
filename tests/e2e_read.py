@@ -3908,6 +3908,68 @@ def visits(p):
     print(f'VISITS: {len(PASS) - pass_before} checks passed')
 
 
+# ---------------------------------------------------------------- scripts
+# every way a page of a book could run code of its own; what runs says so in the app's window
+HOSTILE_HEAD = '<script>parent.ranInBook = ["inline script"]</script>'
+HOSTILE_BODY = """
+<img src="missing.png" alt="" onerror="(top.ranInBook ??= []).push('event handler')"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1" onload="(top.ranInBook ??= []).push('svg handler')"></svg>
+<iframe width="1" height="1" srcdoc="&lt;script&gt;(top.ranInBook ??= []).push('nested frame')&lt;/script&gt;"></iframe>
+"""
+
+def hostile_epub(title, fixed_layout=False):
+    """The test EPUB with code in every chapter."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(EPUB) as src, zipfile.ZipFile(out, 'w') as dst:
+        for item in src.infolist():
+            data = src.read(item)
+            if item.filename.endswith('.opf'):
+                data = data.decode().replace('Everyread Test Book', title)
+                if fixed_layout:
+                    data = data.replace('</metadata>',
+                        '<meta property="rendition:layout">pre-paginated</meta></metadata>')
+                data = data.encode()
+            elif b'<h1 id="ch' in data:
+                data = (data.decode().replace('</head>', HOSTILE_HEAD + '</head>')
+                    .replace('</body>', HOSTILE_BODY + '</body>')).encode()
+            dst.writestr(item, data)
+    return out.getvalue()
+
+def scripts(p):
+    """A book is somebody else's file: code in it must never run in the app."""
+    print('\n[scripts] code inside books')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    ctx = browser.new_context(viewport={'width': 1280, 'height': 900}, locale='en-US')
+    page = ctx.new_page()
+    page.set_default_timeout(15000)
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    RAN = '() => window.ranInBook ?? []'
+    for kind, fixed in (('reflowable', False), ('fixed-layout', True)):
+        page.goto(BASE, wait_until='networkidle')
+        title = f'Hostile {kind}'
+        page.set_input_files('#file-input', {'name': f'{kind}.epub', 'mimeType': 'application/epub+zip',
+                                             'buffer': hostile_epub(title, fixed)})
+        card = page.locator('.book-card', has_text=title)
+        card.wait_for()
+        page.wait_for_timeout(500) # the importer opens the book too
+        ran = page.evaluate(RAN)
+        ok(f'{kind}: adding a book runs none of its code', ran == [], str(ran))
+        card.locator('.cover-wrap').click()
+        page.wait_for_selector('#reader-view[data-ready="1"]')
+        ok(f'{kind}: the book opens', 'Chapter 1' in page.evaluate(READER_TEXT))
+        before = page.evaluate(FRACTION)
+        page.keyboard.press('ArrowRight')
+        page.wait_for_function(f'before => ({FRACTION})() > before', arg=before)
+        ok(f'{kind}: its pages turn', True)
+        page.wait_for_timeout(500)
+        ran = page.evaluate(RAN)
+        ok(f'{kind}: reading it runs none of its code', ran == [], str(ran))
+    ok('no page errors', errors == [], str(errors[:1]))
+    browser.close()
+    print(f'SCRIPTS: {len(PASS) - pass_before} checks passed')
+
+
 # measures how quick page turns are: other browsers on the same cores would disturb it
 RUN_ALONE = {'pages'}
 
@@ -3949,7 +4011,7 @@ def main():
     global pass_before
     journeys = [desktop, mobile, upgrade, duplicates, sync, devices, autosync, furthest, signin, intake, resume,
                 language, settings, storage, turning, typography, pages, goto, back, awake, finished, export,
-                help_pages, help_limits, visits]
+                help_pages, help_limits, visits, scripts]
     wanted = ARGS.journeys
     unknown = set(wanted) - {j.__name__ for j in journeys}
     if unknown:

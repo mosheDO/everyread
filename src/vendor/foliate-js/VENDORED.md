@@ -51,3 +51,12 @@ The upstream README states the API is unstable and recommends vendoring/submodul
    a position is the same CFI whether or not translations are showing.
    `getVisibleRange()` ignores them too, except on a page that holds nothing
    else (it used to fall back to the start of the chapter).
+
+## Scripts in books
+
+Not a patch, but the vendored code depends on it: `paginator.js` and
+`fixed-layout.js` show a book's pages in same-origin frames with `allow-scripts`
+(WebKit needs it for events), so the sandbox alone would let a book's code reach
+the whole library. The Content Security Policy in `index.html` is what blocks
+it, because `blob:` pages inherit it. Any other page that opens books needs the
+same policy.

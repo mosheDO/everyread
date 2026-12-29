@@ -2,6 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <!-- Keeps code inside books from running: their pages are shown in same-origin
+       frames (blob:), which inherit this policy. Never allow blob:, data: or
+       'unsafe-inline' scripts here. -->
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; object-src 'none'; base-uri 'self'; frame-src 'self' blob: https://accounts.google.com" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#1e2433" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
