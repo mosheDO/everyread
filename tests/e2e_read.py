@@ -12,7 +12,7 @@ Run 2 — mobile journey (iPhone 13 emulation: 390x844, DPR 3, touch):
 Usage:  python3 tests/e2e_read.py  [base_url] [journey ...]   (default: all)
 Requires: playwright (pip), chromium installed via `python3 -m playwright install chromium`
 """
-import io, os, sys, time, zipfile
+import io, json, os, re, sys, time, zipfile
 
 from playwright.sync_api import sync_playwright
 
@@ -347,7 +347,14 @@ def desktop(p):
     canned_tr = _json.dumps({ 'responseData': { 'translatedText': 'TEST-TRANSLATED' },
                               'responseStatus': 200 })
     def _stub_translate(route):
-        route.fulfill(status=200, content_type='application/json', body=canned_tr)
+        # like the real service: errors are HTTP 200 with a string code in the body
+        asked.append(route.request.url.split('langpair=')[1])
+        same = asked[-1] in ('Autodetect%7Cen', 'en%7Cen')
+        route.fulfill(status=200, content_type='application/json', body=canned_tr if not same
+            else _json.dumps({ 'responseData': { 'translatedText': 'PLEASE SELECT TWO DISTINCT LANGUAGES' },
+                               'responseDetails': 'PLEASE SELECT TWO DISTINCT LANGUAGES',
+                               'responseStatus': '403' }))
+    asked = []
     page.route('**/api.mymemory.translated.net/**', _stub_translate)
     page.evaluate("() => localStorage.setItem('everyread-translate-target', 'he')")
     ok('Translate offered for a selection', page.locator('#sel-translate').is_visible())
@@ -356,6 +363,60 @@ def desktop(p):
         "() => document.getElementById('dict-body').textContent.includes('TEST-TRANSLATED')")
     ok('translation popup shows the result', True,
        page.locator('#dict-body .dict-pos').inner_text())
+    # every failure says what went wrong, and the popup can change the language
+    def _translate_says(text):
+        page.wait_for_function(
+            "s => document.querySelector('#dict-body > div').textContent.includes(s)", arg=text)
+    picker = page.locator('#dict-body select')
+    picker.select_option('en')
+    _translate_says('already in English')
+    ok('same language: says so instead of blaming the connection',
+       'connection' not in page.locator('#dict-body .dict-error').inner_text())
+    ok('the picked language is kept',
+       page.evaluate("() => document.getElementById('translate-target').value") == 'en')
+    # the browser can tell the language: a foreign phrase in an English book
+    page.evaluate("""() => { window.LanguageDetector = { availability: async () => 'available',
+        create: async () => ({ detect: async () => [{ detectedLanguage: 'fr', confidence: .95 }] }) } }""")
+    picker.select_option('es')
+    _translate_says('TEST-TRANSLATED')
+    ok('a book that declares its language is believed', asked[-1] == 'en%7Ces', asked[-1])
+    picker.select_option('en')
+    _translate_says('TEST-TRANSLATED')
+    ok('a foreign phrase is translated into the book\'s language', asked[-1] == 'fr%7Cen', asked[-1])
+    # a book without a language, and a browser that can't tell it
+    page.evaluate("""() => { window.LanguageDetector = undefined
+        document.querySelector('foliate-view').language = {} }""")
+    page.click('#dict-close')
+    page.click('#sel-translate')
+    picker.select_option('es')
+    _translate_says('TEST-TRANSLATED')
+    ok('unknown language: the service detects it', asked[-1] == 'Autodetect%7Ces', asked[-1])
+    # ... but not when this device can translate: then nothing is sent
+    page.evaluate("""() => { window.Translator = { availability: async () => 'available',
+        create: async () => ({ translate: async text => 'DEVICE:' + text }) } }""")
+    sent = len(asked)
+    picker.select_option('it')
+    _translate_says('DEVICE:')
+    ok('unknown language, on-device translator: nothing is sent', len(asked) == sent)
+    # a browser whose translator never answers: known pairs stay on the device,
+    # others go to the service instead of waiting forever
+    page.evaluate("""() => { window.Translator = { availability: () => new Promise(() => {}) }
+        document.querySelector('foliate-view').language = { canonical: 'en' } }""")
+    page.click('#dict-close')
+    page.click('#sel-translate')
+    _translate_says('DEVICE:')
+    ok('silent translator: what was on the device stays there', len(asked) == sent)
+    picker.select_option('pl')
+    _translate_says('TEST-TRANSLATED')
+    ok('silent translator: the service takes over', asked[-1] == 'en%7Cpl', asked[-1])
+    page.evaluate('() => { window.Translator = undefined }')
+    _abort = lambda route: route.abort()
+    page.route('**/api.mymemory.translated.net/**', _abort)
+    picker.select_option('de')
+    _translate_says('check your connection')
+    ok('unreachable service has its own message', True)
+    page.unroute('**/api.mymemory.translated.net/**', _abort)
+    page.evaluate("() => localStorage.setItem('everyread-translate-target', 'he')")
     page.click('#dict-close')
     page.wait_for_timeout(200)
     ok('translation popup closes', page.evaluate(
@@ -710,7 +771,7 @@ def upgrade(p):
         db.close()
         return v
     }""")
-    ok('database now at current schema (v4)', version == 4, f'version {version}')
+    ok('database now at current schema (v5)', version == 5, f'version {version}')
 
     # the app updates itself and says so once
     toast = lambda: visible(page, '#dup-toast')
@@ -1543,6 +1604,7 @@ def intake(p):
 
     # -- A: Android-style share POST, caught by the service worker --
     page.goto(BASE, wait_until='networkidle')
+    page.evaluate("() => navigator.serviceWorker.ready.then(() => true)") # installed, or the reload is too early
     page.reload(wait_until='networkidle')
     ok('service worker controls the page',
        page.evaluate("() => !!navigator.serviceWorker.controller"))
@@ -2895,6 +2957,417 @@ def awake(p):
     print(f'AWAKE: {len(PASS) - pass_before} checks passed')
 
 
+# ---------------------------------------------------------------- run 15: reading help
+# the browser's built-in translator, stubbed: "XX:" + the text
+STUB_TRANSLATOR = """(() => {
+    window.__deviceCalls = []
+    let state = localStorage.getItem('stub-translator') ?? 'downloadable'
+    window.Translator = {
+        availability: async () => state,
+        create: async ({ monitor }) => {
+            const m = new EventTarget()
+            monitor?.(m)
+            m.dispatchEvent(Object.assign(new Event('downloadprogress'), { loaded: 0.5 }))
+            if (state !== 'unavailable') localStorage.setItem('stub-translator', state = 'available')
+            return { translate: async text => {
+                window.__deviceCalls.push(text)
+                await new Promise(r => setTimeout(r, 20))
+                if (window.__deviceBroken) throw new Error('broken')
+                return 'XX:' + text
+            } }
+        },
+    }
+})()"""
+
+HOSTS = """() => [...document.querySelector('foliate-view').renderer.getContents()[0].doc
+    .querySelectorAll('er-translation')].map(h => h.shadowRoot.querySelector('div').textContent)"""
+# start of the current position, whatever the page's end is
+START = """() => document.querySelector('foliate-view').lastLocation.cfi"""
+POS = """() => { const r = document.querySelector('foliate-view').renderer
+    return r.getContents()[0].index * 1000 + r.page }"""
+# the first words on the page
+TOP_TEXT = """() => document.querySelector('foliate-view').lastLocation.range
+    .toString().replace(/\\s+/g, ' ').trim().slice(0, 25)"""
+# screen position of some words on the current page
+FIND = """words => {
+    const v = document.querySelector('foliate-view'), page = v.getBoundingClientRect()
+    const doc = v.renderer.getContents()[0].doc
+    const f = doc.defaultView.frameElement.getBoundingClientRect()
+    const w = doc.createTreeWalker(doc.body, 4)
+    for (let n = w.nextNode(); n; n = w.nextNode()) {
+        for (let i = n.nodeValue.indexOf(words); i >= 0; i = n.nodeValue.indexOf(words, i + 1)) {
+            // any letter from there on (staying in the sentence) that is within reach
+            for (let j = i; j < Math.min(i + 45, n.length) && !(j > i + words.length && /[.!?]/.test(n.data[j])); j++) {
+                const r = doc.createRange(); r.setStart(n, j); r.setEnd(n, j + 1)
+                const b = r.getBoundingClientRect()
+                const x = f.left + b.left + b.width / 2, y = f.top + b.top + b.height / 2
+                const at = (x - page.left) / page.width
+                if (at > .27 && at < .73 && y > page.height * .14 && y < page.height) return { x, y }
+            }
+        }
+    }
+    return null
+}"""
+SETTLED = "() => !document.querySelector('foliate-view').renderer.locked"
+
+def _reading_help(p, part):
+    """Translations inside the page: the tapped sentence or every paragraph,
+    without moving saved positions, page numbers, search or read-aloud."""
+    print('\n[reading help] translations in the page')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    def launch(translator=True, device='Pixel 7', **opts):
+        ctx = browser.new_context(**{**p.devices[device], 'locale': 'en-US', **opts})
+        ctx.add_init_script("""for (const [k, v] of Object.entries({ 'everyread-guide-seen': '1',
+            'everyread-bars-hint-seen': '1', 'everyread-auto-resume': '0' })) localStorage.setItem(k, v)
+            if (!localStorage.getItem('everyread-translate-target'))
+              localStorage.setItem('everyread-translate-target', 'he')""")
+        ctx.add_init_script(STUB_TRANSLATOR if translator else 'delete window.Translator')
+        page = ctx.new_page()
+        page.set_default_timeout(15000)
+        page.errors = []
+        page.on('pageerror', lambda e: page.errors.append(str(e)))
+        page.online = []
+        page.reply = {'responseData': {'translatedText': 'It&#39;s ONLINE'}, 'responseStatus': 200}
+        def api(route):
+            page.online.append(route.request.url)
+            route.fulfill(status=200, content_type='application/json', body=json.dumps(page.reply))
+        ctx.route('**/api.mymemory.translated.net/**', api)
+        page.goto(BASE, wait_until='networkidle')
+        return ctx, page
+
+    def open_book(page, file=None):
+        if file: page.set_input_files('#file-input', file)
+        page.locator('.book-card').first.tap()
+        page.wait_for_selector('#reader-view[data-ready]')
+        page.wait_for_timeout(700)
+
+    def choose(page, mode):
+        """Pick a mode in the Aa tab, then go back to the page."""
+        bars(page)
+        page.locator('#menu-btn').tap()
+        page.locator('#sheet-tabs button[data-tab="settings"]').tap()
+        page.locator(f'#help-mode-row [data-help="{mode}"]').tap()
+        page.wait_for_function(f"""() => document.querySelector(
+            '#help-mode-row [data-help="{mode}"]').classList.contains('active')""")
+        page.locator('#sheet-backdrop').tap(position={'x': 200, 'y': 60})
+        hide(page)
+
+    def bars(page):
+        if page.locator('#reader-view.immersive').count():
+            page.touchscreen.tap(page.viewport_size['width'] / 2, 30)
+        page.wait_for_selector('#reader-view:not(.immersive)')
+        page.wait_for_timeout(300)
+
+    def hide(page):
+        if not page.locator('#reader-view.immersive').count():
+            page.touchscreen.tap(page.viewport_size['width'] / 2, page.viewport_size['height'] / 2)
+        page.wait_for_selector('#reader-view.immersive')
+        page.wait_for_timeout(300)
+
+    def tap_words(page, words):
+        at = page.evaluate(FIND, words)
+        assert at, f'"{words}" is not on the page'
+        page.touchscreen.tap(at['x'], at['y'])
+
+    def close(page):
+        bars(page)
+        page.locator('#back-btn').tap()
+        page.wait_for_selector('#library-view:not([hidden])')
+
+    def turn(page):
+        page.touchscreen.tap(page.viewport_size['width'] * .92, 420)
+        page.wait_for_timeout(500)
+        page.wait_for_function(SETTLED)
+
+    def has(page, n):
+        page.wait_for_function(f"n => (({HOSTS})()).filter(x => x !== '…').length === n", arg=n)
+
+    part(open_book, launch, bars, hide, choose, close, turn, has, tap_words)
+    browser.close()
+
+def help_pages(p):
+    def part(open_book, launch, bars, hide, choose, close, turn, has, tap_words):
+        # ---- off by default ----
+        ctx, page = launch()
+        open_book(page, EPUB)
+        page.wait_for_function("() => /^p\\./.test(document.getElementById('seek-label').textContent)")
+        label = page.locator('#seek-label').text_content()
+        tap_words(page, 'exists so that')
+        page.wait_for_selector('#reader-view:not(.immersive)')
+        ok('off by default: a middle tap still shows the bars', page.evaluate(HOSTS) == [])
+        state0 = page.evaluate(START)
+
+        # ---- tap a sentence ----
+        page.locator('#help-btn').tap()
+        page.wait_for_selector('#help-btn.active')
+        ok('turning help on fetches the language once', page.evaluate(
+            "() => localStorage.getItem('stub-translator')") == 'available')
+        hide(page)
+        tap_words(page, 'exists so that')
+        has(page, 1)
+        out = page.evaluate(HOSTS)[0]
+        ok('tapping shows the whole sentence translated, and only that sentence',
+           out.startswith('XX:It exists so that') and out.endswith('instead of a stub.'), out[:40])
+        under = page.evaluate("""() => {
+            const h = document.querySelector('foliate-view').renderer.getContents()[0].doc.querySelector('er-translation')
+            const r = h.ownerDocument.createRange()
+            r.setStart(h.parentNode, 0); r.setEndBefore(h)
+            const last = [...r.getClientRects()].at(-1), b = h.getBoundingClientRect()
+            return { below: b.top >= last.bottom - 2, near: b.top - last.bottom < 20,
+                     dir: getComputedStyle(h.shadowRoot.querySelector('div')).direction } }""")
+        ok('the translation sits right under its sentence, in its own direction',
+           under['below'] and under['near'] and under['dir'] == 'rtl', str(under))
+        page.screenshot(path=f'{SHOTS}/20-help-tap.png')
+        ok('the page did not move and nothing went online',
+           page.evaluate(START).split(',')[:2] == state0.split(',')[:2] and page.online == [])
+        tap_words(page, 'exists so that')
+        has(page, 0)
+        ok('tapping again hides it and restores the text',
+           page.evaluate(START) == state0, page.evaluate(START))
+        # a sentence in the middle of a paragraph splits its text
+        tap_words(page, 'paragraph 1 of')
+        has(page, 1)
+        ok('a sentence inside a paragraph', page.evaluate(HOSTS)[0].startswith('XX:This is paragraph 1'))
+        calls = page.evaluate('() => __deviceCalls.length')
+        at = page.evaluate("""() => { const d = document.querySelector('foliate-view').renderer.getContents()[0].doc
+            const f = d.defaultView.frameElement.getBoundingClientRect(), b = d.querySelector('er-translation').getBoundingClientRect()
+            return [f.left + b.left + b.width / 2, f.top + b.top + b.height / 2] }""")
+        page.touchscreen.tap(*at)
+        has(page, 0)
+        ok('tapping the translation itself hides it too', True)
+
+        print('[reading help] positions are the same with and without translations')
+        # every word position of the chapter, as CFIs
+        ALL = """() => { const v = document.querySelector('foliate-view'), c = v.renderer.getContents()[0], out = []
+            const w = c.doc.createTreeWalker(c.doc.body, 4); let all = '', at = []
+            for (let n = w.nextNode(); n; n = w.nextNode()) for (let i = 0; i < n.length; i++) {
+                if (/\\S/.test(n.data[i])) at.push([n, i]) }
+            for (let i = 0; i < at.length; i += 37) { const [n, o] = at[i]
+                const r = c.doc.createRange(); r.setStart(n, o); r.setEnd(n, o + 1)
+                const cfi = v.getCFI(c.index, r)
+                out.push([cfi, v.resolveCFI(cfi).anchor(c.doc).toString(), n.data[o]]) }
+            return out }"""
+        plain = page.evaluate(ALL)
+        tap_words(page, 'paragraph 1 of')
+        has(page, 1)
+        tap_words(page, 'quick daft')
+        has(page, 2)
+        helped = page.evaluate(ALL)
+        ok('CFIs are identical and resolve to the same text',
+           helped == plain and all(a == b for _, a, b in helped), f'{len(plain)} positions')
+        # highlight across an open translation, saved while it shows
+        page.evaluate("""() => { const v = document.querySelector('foliate-view'), d = v.renderer.getContents()[0].doc
+            const p = d.querySelector('er-translation').parentNode, r = d.createRange()
+            r.setStart(p.firstChild, 4); r.setEnd(p, p.childNodes.length)
+            const s = d.getSelection(); s.removeAllRanges(); s.addRange(r) }""")
+        page.wait_for_selector('#selection-bar:not([hidden])')
+        page.locator('#sel-highlight').tap()
+        page.wait_for_selector('#selection-bar[hidden]', state='attached')
+        SAVED = """async () => { const db = await new Promise(r => { const q = indexedDB.open('everyread'); q.onsuccess = () => r(q.result) })
+            const all = s => new Promise(r => { const q = db.transaction(s).objectStore(s).getAll(); q.onsuccess = () => r(q.result) })
+            const out = { annotations: await all('annotations'), state: await all('state'), translations: await all('translations') }
+            db.close(); return out }"""
+        ann = page.evaluate(SAVED)['annotations'][0]
+        ok('selected text leaves the translation out', 'XX:' not in ann['text'], ann['text'][:30])
+        tap_words(page, 'quick brown')
+        has(page, 3)
+        ok('tapping highlighted text translates it, without opening the quotes',
+           not visible(page, '#reader-sheet'))
+        choose(page, 'off')
+        has(page, 0)
+        text = page.evaluate("""cfi => { const v = document.querySelector('foliate-view')
+            return v.resolveCFI(cfi).anchor(v.renderer.getContents()[0].doc).toString() }""", ann['cfi'])
+        ok('a highlight saved with translations showing is right without them', text.strip() == ann['text'].strip())
+
+        bars(page) # done with the highlight: its taps open the quotes
+        page.locator('#menu-btn').tap()
+        page.locator('#sheet-tabs button[data-tab="quotes"]').tap()
+        page.locator('.quote-row .btn').tap()
+        page.locator('#sheet-backdrop').tap(position={'x': 200, 'y': 60})
+        hide(page)
+
+        print('[reading help] every paragraph')
+        choose(page, 'all')
+        PAGE_DONE = """() => { const v = document.querySelector('foliate-view'), r = v.lastLocation.range
+            const d = r.startContainer.ownerDocument
+            const ps = [...d.querySelectorAll('h1, body > p')].filter(p => r.intersectsNode(p) && p.textContent.trim())
+            return ps.length > 0 && ps.every(p => p.querySelector('er-translation')) && !v.renderer.locked }"""
+        page.wait_for_function(PAGE_DONE)
+        ok('every paragraph on the page has its translation', True)
+        ok('the page still starts at the same words', page.evaluate(START).split(',')[:2] == state0.split(',')[:2])
+        ok('percentage instead of made-up page numbers',
+           page.locator('#seek-label').text_content().endswith('%')
+           and 'p.' not in page.locator('#seek-label').text_content())
+        page.wait_for_timeout(500)
+        page.screenshot(path=f'{SHOTS}/21-help-all.png')
+        before = page.evaluate(POS)
+        seen = []
+        for i in range(12):
+            turn(page)
+            page.wait_for_timeout(250)
+            now = page.evaluate(POS)
+            seen.append(now)
+            assert now > before, f'turn {i} went from {before} to {now}'
+            assert page.evaluate(START), 'no position'
+            before = now
+        ok('pages keep turning forward through two chapters', seen[-1] > 1000, str(seen))
+        ok('Show all never goes online', page.online == [])
+        # leave with translations on, come back without: same words
+        page.wait_for_function(PAGE_DONE)
+        page.wait_for_timeout(600)
+        top = page.evaluate(TOP_TEXT)
+        close(page)
+        page.evaluate("() => localStorage.setItem('everyread-help', 'off')")
+        open_book(page)
+        page_text = """() => document.querySelector('foliate-view').lastLocation.range.toString()"""
+        ok('a place saved with translations on opens right with them off',
+           len(top) > 8 and top[:12] in re.sub(r'\s+', ' ', page.evaluate(page_text)), repr(top))
+        top_off = page.evaluate(TOP_TEXT)
+        choose(page, 'all')
+        page.wait_for_function(PAGE_DONE)
+        ok('...and turning them on again stays there', page.evaluate(TOP_TEXT) == top_off, repr(top_off))
+
+        print('[reading help] a page that holds only the rest of a translation')
+        page.evaluate("""() => { const r = document.querySelector('foliate-view').renderer, d = r.getContents()[0].doc
+            const h = [...d.querySelectorAll('er-translation')].at(-1)
+            const s = d.createElement('i'); s.style.cssText = 'display:block;height:3000px'
+            h.shadowRoot.append(s); h.shadowRoot.querySelector('style').textContent += ':host{break-inside:auto!important}'
+            r.render(); window.__host = h }""")
+        lonely = page.evaluate("""async () => { const v = document.querySelector('foliate-view'), r = v.renderer
+            const d = r.getContents()[0].doc, x = d.createRange(); x.selectNode(window.__host)
+            await r.scrollToAnchor(x); await v.next(); await new Promise(f => setTimeout(f, 400))
+            const p = window.__host.parentNode, at = v.resolveCFI(v.lastLocation.cfi).anchor(d)
+            return { inserted: v.lastLocation.range.startContainer === p, same: p.contains(at.startContainer) } }""")
+        ok('its position is that paragraph, not the start of the chapter',
+           lonely['inserted'] and lonely['same'], str(lonely))
+
+        print('[reading help] search, read-aloud, page numbers')
+        choose(page, 'off')
+        has(page, 0)
+        page.evaluate("() => document.querySelector('foliate-view').goToFraction(0)")
+        page.wait_for_timeout(800)
+        ok('page numbers come back unchanged',
+           page.locator('#seek-label').text_content().split(' · ')[0] == label.split(' · ')[0], label)
+        choose(page, 'tap')
+        tap_words(page, 'exists so that')
+        has(page, 1)
+        spoken = page.evaluate("""async () => { const v = document.querySelector('foliate-view')
+            await v.initTTS(); let out = v.tts.start(); for (let i = 0; i < 6; i++) out += v.tts.next() ?? ''
+            return out }""")
+        ok('read-aloud skips translations', 'XX:' not in spoken and 'exists' in spoken)
+        hits = page.evaluate("""async () => { let n = 0
+            for await (const r of document.querySelector('foliate-view').search({ query: 'XX:' })) n += r.subitems?.length ?? 0
+            return n }""")
+        ok('search does not find translations', hits == 0)
+
+        # ---- on a device that broke: say so, don't go online ----
+        page.evaluate('() => { window.__deviceBroken = true }')
+        tap_words(page, 'paragraph 2 of')
+        page.wait_for_function("() => /translate this/.test(document.getElementById('dup-toast').textContent)")
+        has(page, 1)
+        ok('a failing on-device translator is reported, never replaced by the online one', page.online == [])
+        # saved translations need no translator at all
+        tap_words(page, 'paragraph 1 of')
+        has(page, 2)
+        ok('sentences translated before are instant, without any translator', True)
+        # the longer chapter counts while its translations show
+        bars(page)
+        page.locator('#menu-btn').tap()
+        page.locator('#sheet-tabs button[data-tab="toc"]').tap()
+        total = page.locator('#goto-total').text_content().strip('/ ')
+        page.fill('#goto-input', total)
+        page.press('#goto-input', 'Enter')
+        page.wait_for_function("() => document.querySelector('foliate-view').renderer.getContents()[0].index === 2")
+        page.wait_for_function(SETTLED)
+        ok('Go to page reaches the last page with translations open', page.evaluate(
+            "() => { const r = document.querySelector('foliate-view').renderer; return r.page === r.pages - 2 }"), total)
+        page.keyboard.press('Escape') if visible(page, '#reader-sheet') else None
+        page.locator('#reader-sheet').wait_for(state='hidden')
+        hide(page)
+
+        close(page)
+        ok('translations are stored', len(page.evaluate(SAVED)['translations']) > 5)
+        page.on('dialog', lambda d: d.accept())
+        page.locator('.card-delete').first.tap()
+        page.wait_for_selector('.book-card', state='detached')
+        page.wait_for_timeout(300)
+        ok('removing the book removes its translations', page.evaluate(SAVED)['translations'] == [])
+        ok('no page errors', page.errors == [], str(page.errors[:2]))
+        ctx.close()
+
+    _reading_help(p, part)
+    print(f'HELP PAGES: {len(PASS) - pass_before} checks passed')
+
+def help_limits(p):
+    def part(open_book, launch, bars, hide, choose, close, turn, has, tap_words):
+        print('[reading help] sentence at the bottom of the page')
+        ctx, page = launch(viewport={'width': 412, 'height': 560})
+        open_book(page, EPUB)
+        bars(page)
+        page.locator('#help-btn').tap()
+        page.wait_for_selector('#help-btn.active')
+        hide(page)
+        last = page.evaluate("""() => { const v = document.querySelector('foliate-view'), pg = v.getBoundingClientRect()
+            const d = v.renderer.getContents()[0].doc, f = d.defaultView.frameElement.getBoundingClientRect()
+            const r = v.lastLocation.range, b = [...r.getClientRects()].filter(b => {
+                const x = f.left + b.left + b.width / 2
+                return b.width > 150 && x > pg.left && x < pg.right }).sort((a, b) => b.bottom - a.bottom)[0]
+            return [f.left + b.left + b.width / 2, f.top + b.top + b.height / 2] }""")
+        start = page.evaluate(START)
+        page.touchscreen.tap(*last)
+        page.wait_for_function("() => document.getElementById('dict-body').textContent.includes('XX:')")
+        ok('its translation opens in a popup instead of hiding on the next page',
+           visible(page, '#dict-pop') and page.evaluate(HOSTS) == []
+           and page.evaluate(START).split(',')[:2] == start.split(',')[:2])
+        page.screenshot(path=f'{SHOTS}/22-help-popup.png')
+        ctx.close()
+
+        print('[reading help] browser without a translator')
+        ctx, page = launch(translator=False)
+        open_book(page, EPUB)
+        bars(page)
+        page.locator('#menu-btn').tap()
+        page.locator('#sheet-tabs button[data-tab="settings"]').tap()
+        ok('"Show all" is unavailable, with the reason',
+           page.locator('#help-mode-row [data-help="all"]').is_disabled()
+           and 'MyMemory' in page.locator('#help-status').text_content())
+        page.wait_for_timeout(300)
+        page.screenshot(path=f'{SHOTS}/23-help-settings.png')
+        page.locator('#sheet-backdrop').tap(position={'x': 200, 'y': 60})
+        choose(page, 'tap')
+        tap_words(page, 'exists so that')
+        has(page, 1)
+        ok('the tapped sentence is translated online', page.evaluate(HOSTS)[0].startswith("It's ONLINE")
+           and len(page.online) >= 1, f'{len(page.online)} request(s)')
+        page.reply = {'responseData': {'translatedText': 'MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS'},
+                      'responseStatus': 429}
+        tap_words(page, 'quick daft')
+        page.wait_for_function("() => /limit for today/.test(document.getElementById('dup-toast').textContent)")
+        has(page, 1)
+        ok('the daily limit is explained', True)
+        # translating into the book's own language makes no sense
+        bars(page)
+        page.locator('#menu-btn').tap()
+        page.locator('#sheet-tabs button[data-tab="settings"]').tap()
+        page.select_option('#translate-target', 'en')
+        page.wait_for_function("() => /already in English/.test(document.getElementById('dup-toast').textContent)")
+        has(page, 0)
+        ok('same language: says so and switches off', page.locator('#help-btn.active').count() == 0)
+        page.select_option('#translate-target', 'he')
+        page.wait_for_selector('#help-btn.active')
+        page.select_option('#reader-lang-select', 'he')
+        page.wait_for_timeout(300)
+        page.screenshot(path=f'{SHOTS}/24-help-hebrew.png')
+        ok('no overflow in Hebrew', page.evaluate(
+            "() => document.documentElement.scrollWidth <= innerWidth && document.getElementById('reader-sheet').scrollWidth <= innerWidth"))
+        page.locator('#guide-open').tap()
+        page.wait_for_timeout(300)
+        ok('the guide explains the new middle tap', page.locator('#guide-help').is_visible())
+        page.screenshot(path=f'{SHOTS}/25-help-guide.png')
+        ok('no page errors', page.errors == [], str(page.errors[:2]))
+    _reading_help(p, part)
+    print(f'HELP LIMITS: {len(PASS) - pass_before} checks passed')
+
 def finished(p):
     """The Finished section: by hand, by reading to the end, folded, searched."""
     print('\n[finished] finished books')
@@ -3145,7 +3618,8 @@ def export(p):
 def main():
     global pass_before
     journeys = [desktop, mobile, upgrade, duplicates, sync, devices, autosync, furthest, signin, intake, resume,
-                language, storage, turning, typography, pages, goto, back, awake, finished, export]
+                language, storage, turning, typography, pages, goto, back, awake, finished, export,
+                help_pages, help_limits]
     wanted = sys.argv[2:]
     unknown = set(wanted) - {j.__name__ for j in journeys}
     if unknown:

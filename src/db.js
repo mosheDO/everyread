@@ -7,7 +7,7 @@ import * as filestore from './filestore.js'
 import { textOf, authorText } from './names.js'
 
 const DB_NAME = 'everyread'
-const VERSION = 4
+const VERSION = 5
 
 let dbPromise = null
 
@@ -40,6 +40,10 @@ function openDb() {
       // v4: daily reading-time buckets — streaks & "today" stats
       if (!db.objectStoreNames.contains('stats')) {
         db.createObjectStore('stats', { keyPath: 'day' })
+      }
+      // v5: translations already made, so they are instant and work offline
+      if (!db.objectStoreNames.contains('translations')) {
+        db.createObjectStore('translations', { keyPath: 'id' }).createIndex('bookId', 'bookId')
       }
     }
     req.onsuccess = () => {
@@ -216,6 +220,7 @@ export async function deleteBook(id) {
   await tx('state', 'readwrite', s => s.delete(id))
   await clearAnnotations(id).catch(() => {})
   await clearBookmarks(id).catch(() => {})
+  await clearTranslations(id).catch(() => {})
 }
 
 /** Reading state per book: { bookId, fraction, locator, updatedAt, movedAt,
@@ -290,11 +295,13 @@ export async function deleteAnnotation(id) {
   await tx('annotations', 'readwrite', s => s.delete(id))
 }
 
-export async function clearAnnotations(bookId) {
+export const clearAnnotations = bookId => clearByBook('annotations', bookId)
+
+async function clearByBook(store, bookId) {
   const db = await openDb()
   return new Promise((resolve, reject) => {
-    const t = db.transaction('annotations', 'readwrite')
-    const idx = t.objectStore('annotations').index('bookId')
+    const t = db.transaction(store, 'readwrite')
+    const idx = t.objectStore(store).index('bookId')
     const req = idx.openCursor(bookId)
     req.onsuccess = () => {
       const cursor = req.result
@@ -369,17 +376,21 @@ export async function deleteBookmark(id) {
   await tx('bookmarks', 'readwrite', s => s.delete(id))
 }
 
-export async function clearBookmarks(bookId) {
-  const db = await openDb()
-  return new Promise((resolve, reject) => {
-    const t = db.transaction('bookmarks', 'readwrite')
-    const idx = t.objectStore('bookmarks').index('bookId')
-    const req = idx.openCursor(bookId)
-    req.onsuccess = () => {
-      const cursor = req.result
-      if (cursor) { cursor.delete(); cursor.continue() }
-    }
-    t.oncomplete = () => resolve()
-    t.onerror = () => reject(t.error)
-  })
+export const clearBookmarks = bookId => clearByBook('bookmarks', bookId)
+
+// ---------- translations (device-only: never part of a Drive backup) ----------
+
+const translationId = ({ bookId, src, tgt, text }) =>
+  sha256(new TextEncoder().encode([bookId, src, tgt, text].join('\n')))
+
+export async function getTranslation(what) {
+  const id = await translationId(what)
+  return (await tx('translations', 'readonly', s => s.get(id)))?.out ?? null
 }
+
+export async function saveTranslation({ out, ...what }) {
+  const id = await translationId(what)
+  await tx('translations', 'readwrite', s => s.put({ id, bookId: what.bookId, out }))
+}
+
+export const clearTranslations = bookId => clearByBook('translations', bookId)

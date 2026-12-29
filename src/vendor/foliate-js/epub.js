@@ -1,4 +1,5 @@
 import * as CFI from './epubcfi.js'
+import { bookNodes } from './inserted.js' // EVERYREAD PATCH
 
 const NS = {
     CONTAINER: 'urn:oasis:names:tc:opendocument:xmlns:container',
@@ -700,7 +701,7 @@ class Resources {
         }
         const idref = $itemref?.getAttribute('idref')
         const index = this.spine.findIndex(item => item.idref === idref)
-        const anchor = doc => CFI.toRange(doc, parts)
+        const anchor = doc => CFI.toRange(doc, parts, bookNodes)
         return { index, anchor }
     }
 }

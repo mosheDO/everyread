@@ -43,3 +43,11 @@ The upstream README states the API is unstable and recommends vendoring/submodul
 
 4. `paginator.js` — `setStyles()` and `expand()` do nothing once the view is
    closed (their delayed callbacks used to throw when a view closed quickly).
+
+5. `inserted.js` (new) + `view.js`, `epub.js`, `paginator.js` (marked
+   `EVERYREAD PATCH`) — the app inserts translations into the page as
+   `<er-translation>` elements. Upstream's CFI code already takes a node filter
+   but nothing passed one; now `fromRange`/`toRange` ignore those elements, so
+   a position is the same CFI whether or not translations are showing.
+   `getVisibleRange()` ignores them too, except on a page that holds nothing
+   else (it used to fall back to the start of the chapter).

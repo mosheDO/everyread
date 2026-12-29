@@ -6,6 +6,7 @@ import '../vendor/foliate-js/view.js' // registers <foliate-view>
 import { Overlayer } from '../vendor/foliate-js/overlayer.js'
 import { FootnoteHandler } from '../vendor/foliate-js/footnotes.js'
 import { countPages } from './page-counter.js'
+import { createReadingHelp } from './inline-translation.js'
 import { tf } from '../i18n.js'
 import { textOf, authorText } from '../names.js'
 
@@ -24,12 +25,16 @@ const LAYOUT_VERSION = 2 // raise when saved page counts become wrong or change 
  *   doc ready — main re-draws persisted annotations), onTurn (the reader
  *   turned a page by tap, swipe or wheel), onPageCounts (page counts to keep
  *   for next time; handed back as `pageCounts`).
+ * Reading help (translations in the page, see inline-translation.js): translate,
+ *   onHelpError, onHelpOffPage; `barsShown()` tells whether the app's bars
+ *   cover the page. Switched on with setReadingHelp().
  */
 export async function createFoliateReader({
   container, file, locator, theme, fontScale = 1, font = null, lineHeight = null, pageNumberMode = 'book',
   pageCounts = null, onPageCounts, onTurn,
   onRelocate, onCenterTap, onSelection, onAnnotationClick, onOverlayReady,
   onFootnotePrepare, onFootnote, onKeydown,
+  translate, onHelpError, onHelpOffPage, barsShown,
 }) {
   const book = await makeBook(file)
   // single page on every screen size: pre-paginated books (CBZ, fixed-layout
@@ -95,6 +100,18 @@ export async function createFoliateReader({
     container.append(el)
   }
 
+  const help = createReadingHelp({
+    view, translate, onError: onHelpError, onOffPage: onHelpOffPage,
+  })
+  // while the middle of the page translates, this top strip shows the bars
+  const TOP_STRIP = 0.12
+  let helpedAt = 0 // when a tap was last used for a translation
+  const visualY = (doc, e) => {
+    const frame = doc.defaultView.frameElement.getBoundingClientRect()
+    const page = view.getBoundingClientRect()
+    return (frame.top + e.clientY - page.top) / page.height
+  }
+
   // ---- tap-to-turn (foliate renders sections in iframes, so taps must be
   // captured per section document; swipes are left to the paginator) ----
   // NOTE: each section is laid out as a horizontal COLUMN STRIP — the iframe
@@ -134,7 +151,14 @@ export async function createFoliateReader({
       if (e.target.closest?.('a[href]')) return      // links: view handles them
       const { width } = view.getBoundingClientRect()
       const side = x < width * 0.25 ? 'left' : x > width * 0.75 ? 'right' : null
-      if (!side) return onCenterTap?.()
+      if (!side) {
+        // with the bars up, a tap goes back to reading
+        if (!barsShown?.() && visualY(doc, e) > TOP_STRIP && help.tap(doc, e)) {
+          helpedAt = Date.now()
+          return
+        }
+        return onCenterTap?.()
+      }
       onTurn?.()
       flashEdge(side)
       turnToward(side)
@@ -195,7 +219,7 @@ export async function createFoliateReader({
       clearTimeout(timer)
       timer = setTimeout(() => {
         const sel = doc.getSelection()
-        const text = sel?.toString()?.trim()
+        const text = sel && help.selectedText(sel).trim()
         if (!sel || sel.isCollapsed || !text) return onSelection?.(null)
         // resolve the section index for this doc (contents are few)
         const c = (view.renderer?.getContents?.() ?? []).find(x => x.doc === doc)
@@ -214,12 +238,16 @@ export async function createFoliateReader({
       { color: annotation.color })
   })
   // tapping an existing highlight/quote in the text
-  view.addEventListener('show-annotation', ({ detail }) => onAnnotationClick?.(detail))
+  // (unless that tap just asked for a translation: the list would cover it)
+  view.addEventListener('show-annotation', ({ detail }) => {
+    if (Date.now() - helpedAt > 400) onAnnotationClick?.(detail)
+  })
   // a section doc gained its overlay: main re-draws persisted annotations
   view.addEventListener('create-overlay', ({ detail }) => onOverlayReady?.(detail))
 
   // register BEFORE open(): the first section may load during init()
   view.addEventListener('load', ({ detail: { doc } }) => {
+    help.onLoad()
     if (doc.body) contentRTL = doc.defaultView?.getComputedStyle(doc.body).direction === 'rtl'
     attachTap(doc)
     attachWheel(doc, doc)
@@ -351,7 +379,7 @@ export async function createFoliateReader({
       counting = null
       ;({ counts, starts } = countsByLayout.get(key) ?? { counts: null, starts: {} })
     }
-    if (counts || counting || pnMode !== 'book') return
+    if (counts || counting || pnMode !== 'book' || help.mode === 'all') return
     const run = counting = new AbortController()
     // wait a moment: sizes and settings tend to change several times in a row
     setTimeout(async () => {
@@ -369,28 +397,35 @@ export async function createFoliateReader({
     }, 300)
   }
   const sum = list => list.reduce((a, b) => a + b, 0)
+  // open translations make this chapter longer, but only for now: such a count
+  // is used while they show and never kept
+  const countsNow = () => help.active && position?.pages > 0 && counts[position.index]
+    ? counts.map((n, i) => i === position.index ? position.pages : n) : counts
   // { page, total } in the current mode, or null while there is no number
   const getPages = () => {
     if (pnMode === 'off' || !position) return null
     const { index, page, pages, settled } = position
     if (!canSetTypography) return { page: index + 1, total: lastRelocate.section.total }
     if (!(pages > 0)) return null
+    // chapters grow as their translations arrive: no lasting page numbers
+    if (help.mode === 'all') return null
     const current = Math.min(Math.max(page, 1), pages)
     if (pnMode === 'chapter') return { page: current, total: pages }
     if (!counts?.[index]) return null // not counted yet, or outside the reading order
-    if (settled && counts[index] !== pages) { // the page on screen is the truth
+    if (settled && !help.active && counts[index] !== pages) { // the page on screen is the truth
       counts = counts.map((n, i) => i === index ? pages : n)
       keepCounts()
     }
-    return { page: sum(counts.slice(0, index)) + current, total: sum(counts) }
+    const now = countsNow()
+    return { page: sum(now.slice(0, index)) + current, total: sum(now) }
   }
   /** The page a Contents entry leads to, in book numbers; null = no number. */
   const getTOCPage = href => {
     const index = tocSections.get(href)
-    if (pnMode !== 'book' || index == null) return null
+    if (pnMode !== 'book' || index == null || help.mode === 'all') return null
     if (!canSetTypography) return index + 1
     if (!counts?.[index]) return null
-    return sum(counts.slice(0, index)) + Math.min(starts[href] ?? 1, counts[index])
+    return sum(countsNow().slice(0, index)) + Math.min(starts[href] ?? 1, counts[index])
   }
   const pageLabel = () => {
     const p = getPages()
@@ -405,9 +440,10 @@ export async function createFoliateReader({
     let index = position.index, pages = now.total
     if (!canSetTypography) index = page - 1
     else if (pnMode === 'book') {
+      const all = countsNow()
       index = 0
-      while (page > counts[index]) page -= counts[index++]
-      pages = counts[index]
+      while (page > all[index]) page -= all[index++]
+      pages = all[index]
     }
     // the paginator turns a fraction of a chapter into round(fraction * (pages - 1))
     const anchor = canSetTypography && pages > 1 ? (page - 1) / (pages - 1) : 0
@@ -424,6 +460,7 @@ export async function createFoliateReader({
     }
     updateCounts()
     report()
+    help.onRelocate()
   }
   const report = () => {
     // foliate's lastLocation carries a DOM Range (not structured-cloneable);
@@ -526,6 +563,12 @@ export async function createFoliateReader({
     // the book's declared language (BCP-47-ish, e.g. 'en') — source hint
     // for translation; null when unknown
     getLanguage: () => view.language?.canonical ?? null,
+    // translations in the page: { mode: 'off' | 'tap' | 'all', src, tgt }
+    canHelp: canSetTypography,
+    setReadingHelp: async next => {
+      await help.set(next)
+      if (lastRelocate) { updateCounts(); report() }
+    },
     // ---- TTS (reflowable formats only) ----
     initTTS: () => view.initTTS(),
     getTTS: () => view.tts ?? null,
@@ -544,6 +587,6 @@ export async function createFoliateReader({
       currentLineHeight = lineHeight
       return restyle()
     },
-    destroy: () => { counting?.abort(); try { view.destroy?.() } catch {} view.remove() },
+    destroy: () => { counting?.abort(); help.destroy(); try { view.destroy?.() } catch {} view.remove() },
   }
 }

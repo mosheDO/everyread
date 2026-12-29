@@ -13,6 +13,9 @@ import { bookFile, canShare, saveFile } from './book-file.js'
 import { createWakeLock } from './wake-lock.js'
 import { FONTS, loadFont } from './fonts.js'
 import { isPremium } from './premium.js'
+import {
+  TRANSLATE_LANGS, translate, sourceOf, translateTarget, setTranslateTarget, baseLang, deviceStatus, prepareDevice,
+} from './translate.js'
 import { t, tf, LANGUAGES, uiLang, setUiLang, applyUiLang, fmtDate, fmtDateTime } from './i18n.js'
 
 const libraryView = document.getElementById('library-view')
@@ -419,6 +422,17 @@ async function openBook(id) {
       footnoteBody.replaceChildren(fv)
     },
     onFootnote: showFootnotePop,
+    barsShown: () => !readerView.classList.contains('immersive'),
+    translate: async (text, { online }) =>
+      (await translate(text, { src: bookLang(), tgt: translateTarget(), bookId: id, online })).out,
+    onHelpError: e => {
+      console.warn('everyread: reading help could not translate', e)
+      showAppToast(translateProblem(e, translateTarget()))
+    },
+    onHelpOffPage: (text, out) => {
+      renderTranslation(dictBody, text, out, bookLang(), translateTarget(), false)
+      dictPop.hidden = false
+    },
   })
   if (session !== openSession) return opened.destroy()
   engine = opened
@@ -426,6 +440,8 @@ async function openBook(id) {
   activeBookId = id
   buildTOC()
   showTypography()
+  await applyHelp() // before 'ready': the first tap must already do the right thing
+  if (session !== openSession) return
   // load stored quotes/highlights + bookmarks for this book
   savedAnnotations = await db.listAnnotations(id).catch(() => [])
   for (const a of savedAnnotations) engine.addAnnotation(a)
@@ -436,7 +452,7 @@ async function openBook(id) {
   if (matchMedia('(pointer: coarse)').matches && !localStorage.getItem(GUIDE_SEEN)) openPageGuide()
   else if (!localStorage.getItem(BARS_HINT_SEEN)) {
     localStorage.setItem(BARS_HINT_SEEN, '1')
-    showAppToast(t('immersive_hint'))
+    showAppToast(helpMode === 'tap' ? t('help_tap_hint') : t('immersive_hint'))
   }
   autoSync() // another device may have read on
 }
@@ -480,6 +496,8 @@ async function closeBook() {
   }
   try { engine?.destroy?.() } catch { /* noop */ }
   engine = null
+  helpMode = 'off'
+  helpRun++
   activeBook = null
   activeBookId = openingId = null
   delete readerView.dataset.ready
@@ -497,6 +515,7 @@ async function closeBook() {
   lastLabel = null
   bookmarkBtn.hidden = true
   listenBtn.hidden = true
+  helpBtn.hidden = true
   readerContainer.innerHTML = ''
   readerView.hidden = true
   libraryView.hidden = false
@@ -799,60 +818,152 @@ function renderDictEntry(word, entry) {
   }
 }
 
-// ---------- translation (free MyMemory API; online-only, client-side) ----------
-const TRANSLATE_LANGS = [
-  'he', 'en', 'es', 'fr', 'de', 'ru', 'ar', 'pt', 'it', 'nl', 'pl', 'tr',
-]
+// ---------- translation of a selection (translate.js decides who translates) ----------
 const langName = code => TRANSLATE_LANGS.includes(code) ? t('lang_' + code) : code
-const translateTarget = () => {
-  const saved = localStorage.getItem('everyread-translate-target')
-  if (TRANSLATE_LANGS.includes(saved)) return saved
-  const nav = (navigator.language || 'en').split('-')[0].toLowerCase()
-  return TRANSLATE_LANGS.includes(nav) ? nav : 'en'
-}
+const bookLang = () => baseLang(engine?.getLanguage?.())
 function fillTranslateTargets() {
   translateTargetSel.replaceChildren(...TRANSLATE_LANGS.map(c => new Option(langName(c), c)))
   translateTargetSel.value = translateTarget()
 }
-translateTargetSel.addEventListener('change', () =>
-  localStorage.setItem('everyread-translate-target', translateTargetSel.value))
+function chooseTarget(code) {
+  setTranslateTarget(code)
+  translateTargetSel.value = code
+  applyHelp({ byReader: true })
+}
+translateTargetSel.addEventListener('change', () => chooseTarget(translateTargetSel.value))
 
-const TRANSLATE_API = 'https://api.mymemory.translated.net/get'
-selTranslateBtn.addEventListener('click', async () => {
+const translateProblem = (e, tgt) =>
+  e.kind === 'limit' ? t('help_limit')
+    : e.kind === 'same' ? tf('translate_same_lang', langName(tgt))
+      : e.kind === 'offline' ? t('translate_failed') : t('help_failed')
+
+selTranslateBtn.addEventListener('click', () => {
   if (!currentSelection) return
   const text = currentSelection.text.trim().slice(0, 300)
   if (!text) return
-  const src = engine?.getLanguage?.() ?? 'en'
-  const tgt = translateTarget()
-  // keep the selection alive, like Look up — the popup overlays the bar
-  dictBody.replaceChildren()
-  dictBody.append(el('p', { class: 'dict-status' }, t('translating')))
-  dictPop.hidden = false
-  try {
-    const url = `${TRANSLATE_API}?q=${encodeURIComponent(text)}`
-      + `&langpair=${encodeURIComponent(src + '|' + tgt)}`
-    const res = await fetch(url)
-    const data = await res.json()
-    const out = data?.responseData?.translatedText
-    if (!res.ok || data?.responseStatus !== 200 || !out)
-      throw new Error('translate failed')
-    renderTranslation(text, out, src, tgt)
-  } catch {
-    dictBody.replaceChildren(el('p', { class: 'dict-error' },
-      t('translate_failed')))
+  const bookId = activeBookId, bookTag = engine?.getLanguage?.()
+  const result = el('div', { 'aria-live': 'polite' })
+  let latest = 0 // a slow reply must not replace that of a language picked later
+  const run = async () => {
+    const request = ++latest
+    const tgt = translateTarget()
+    result.replaceChildren(el('p', { class: 'dict-status' }, t('translating')))
+    try {
+      const { out, src, via } = await translate(text,
+        { src: await sourceOf(text, bookTag, tgt), tgt, bookId })
+      if (request === latest) renderTranslation(result, text, out, src, tgt, via === 'online')
+    } catch (e) {
+      if (request === latest)
+        result.replaceChildren(el('p', { class: 'dict-error' }, translateProblem(e, tgt)))
+    }
   }
+  const picker = el('select')
+  picker.append(...TRANSLATE_LANGS.map(c => new Option(langName(c), c)))
+  picker.value = translateTarget()
+  picker.addEventListener('change', () => { chooseTarget(picker.value); run() })
+  // keep the selection alive, like Look up — the popup overlays the bar
+  dictBody.replaceChildren(result,
+    el('label', { class: 'translate-into' }, t('translate_into'), picker))
+  dictPop.hidden = false
+  run()
+})
+
+// ---------- reading help: translations inside the page ----------
+const helpBtn = document.getElementById('help-btn')
+const helpModeRow = document.getElementById('help-mode-row')
+const helpStatus = document.getElementById('help-status')
+const HELP_KEY = 'everyread-help', HELP_LAST_KEY = 'everyread-help-last'
+const HELP_MODES = ['off', 'tap', 'all']
+const helpChoice = () => {
+  const m = localStorage.getItem(HELP_KEY)
+  return HELP_MODES.includes(m) ? m : 'off'
+}
+let helpMode = 'off' // what this book really uses; the choice may not fit it
+let helpRun = 0
+
+/** Bring the open book in line with the chosen mode and language.
+ *  byReader: called straight from a tap — may download, and explains itself. */
+async function applyHelp({ byReader = false } = {}) {
+  const run = ++helpRun
+  const book = engine
+  const stale = () => run !== helpRun || engine !== book
+  if (!book?.canHelp) { helpMode = 'off'; showHelp(); return }
+  const src = bookLang(), tgt = translateTarget()
+  let mode = helpChoice(), status = 'same'
+  if (src === tgt) {
+    if (byReader && mode !== 'off') showAppToast(tf('help_same_language', langName(src)))
+    mode = 'off'
+  } else {
+    status = await deviceStatus(src, tgt)
+    if (stale()) return
+    if (status === 'download' && mode !== 'off' && byReader) {
+      const progress = p => {
+        if (!stale()) helpStatus.textContent = tf('help_downloading', Math.round(p * 100))
+      }
+      progress(0)
+      showAppToast(tf('help_downloading', 0))
+      status = await prepareDevice(src, tgt, progress).then(() => 'ready', e => {
+        console.warn('everyread: could not get the built-in translator', e)
+        return 'none'
+      })
+      if (stale()) return
+    }
+    // the language pack is gone and only a tap may fetch it: wait for one,
+    // rather than quietly sending sentences online
+    if (status === 'download') mode = 'off'
+    if (mode === 'all' && status !== 'ready') mode = 'tap' // never whole pages online
+  }
+  helpMode = mode
+  showHelp(status)
+  await book.setReadingHelp({ mode, src, tgt })
+  if (byReader && mode === 'tap' && !stale()) showAppToast(t('help_tap_hint'))
+}
+
+let helpShownStatus = 'none'
+function showHelp(status = helpShownStatus) {
+  helpShownStatus = status
+  document.getElementById('help-row').hidden = helpBtn.hidden = !engine?.canHelp
+  helpBtn.classList.toggle('active', helpMode !== 'off')
+  helpBtn.setAttribute('aria-pressed', String(helpMode !== 'off'))
+  for (const b of helpModeRow.children) {
+    b.classList.toggle('active', b.dataset.help === helpMode)
+    b.disabled = b.dataset.help === 'all' && status === 'none'
+  }
+  helpStatus.textContent = status === 'same' ? tf('help_same_language', langName(bookLang()))
+    : status === 'ready' ? t('help_on_device')
+      : status === 'download' ? t('help_needs_download') : t('help_online')
+  // in Tap mode the middle of the page translates; its top shows the bars
+  const tapping = helpMode === 'tap'
+  document.getElementById('guide-center-label').textContent = tapping ? t('help_center') : t('guide_center')
+  document.getElementById('guide-help').hidden = !tapping
+  document.getElementById('bars-hint').textContent = tapping ? t('help_bars_hint') : t('immersive_hint')
+}
+function chooseHelp(mode) {
+  localStorage.setItem(HELP_KEY, mode)
+  if (mode !== 'off') localStorage.setItem(HELP_LAST_KEY, mode)
+  return applyHelp({ byReader: true })
+}
+helpModeRow.addEventListener('click', e => {
+  const btn = e.target.closest('button[data-help]')
+  if (btn) chooseHelp(btn.dataset.help)
+})
+helpBtn.addEventListener('click', () => {
+  // nothing to translate into yet: take the reader to that setting
+  if (bookLang() === translateTarget()) openSheet('settings')
+  chooseHelp(helpMode !== 'off' ? 'off'
+    : localStorage.getItem(HELP_LAST_KEY) === 'all' ? 'all' : 'tap')
 })
 
 // points in the reading direction of the UI
 const uiArrow = () => LANGUAGES[uiLang()].dir === 'rtl' ? '←' : '→'
 
-function renderTranslation(source, out, src, tgt) {
-  dictBody.replaceChildren()
-  dictBody.append(el('div', { class: 'dict-pos' }, `${langName(src)} ${uiArrow()} ${langName(tgt)}`))
-  dictBody.append(el('p', { class: 'translate-source', dir: 'auto' }, source))
-  dictBody.append(el('p', { class: 'translate-result', dir: 'auto' }, out))
-  dictBody.append(el('p', { class: 'dict-note' },
-    t('translate_note')))
+function renderTranslation(box, source, out, src, tgt, online) {
+  const pair = [src && langName(src), langName(tgt)].filter(Boolean) // src: null = not known
+  box.replaceChildren(
+    el('div', { class: 'dict-pos' }, pair.join(` ${uiArrow()} `)),
+    el('p', { class: 'translate-source', dir: 'auto' }, source),
+    el('p', { class: 'translate-result', dir: 'auto' }, out))
+  if (online) box.append(el('p', { class: 'dict-note' }, t('translate_note')))
 }
 
 // ---------- footnotes (reflowable): inline popup near the reference ----------
@@ -1673,6 +1784,7 @@ function refreshUiText() {
   updateAutoResumeToggle()
   updateListenBtn()
   showTypography()
+  showHelp()
   refreshReadingTime?.()
   updateStatsRow().catch(() => {})
   if (!syncModal.hidden) refreshSyncUI()

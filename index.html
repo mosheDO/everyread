@@ -57,6 +57,7 @@
         <div id="reader-title" class="reader-title" dir="auto"></div>
         <button id="bookmark-btn" class="btn icon" title="Bookmark this page" hidden>☆</button>
         <button id="listen-btn" class="btn icon" title="Read aloud" hidden>▶︎</button>
+        <button id="help-btn" class="btn icon" title="Reading help: translations in the page" data-i18n-title="help_title" aria-pressed="false" hidden>文A</button>
         <button id="menu-btn" class="btn icon" title="Contents &amp; settings" data-i18n-title="menu_title">☰</button>
       </header>
 
@@ -104,13 +105,14 @@
       <div id="page-guide" role="dialog" aria-modal="true" aria-labelledby="guide-title" hidden>
         <div class="guide-zones">
           <div class="guide-zone guide-prev"><span class="guide-arrow" aria-hidden="true"></span><span data-i18n="guide_prev">Previous page</span></div>
-          <div class="guide-zone guide-center"><span data-i18n="guide_center">Show or hide the bars</span></div>
+          <div class="guide-zone guide-center"><span id="guide-center-label">Show or hide the bars</span></div>
           <div class="guide-zone guide-next"><span class="guide-arrow" aria-hidden="true"></span><span data-i18n="guide_next">Next page</span></div>
         </div>
         <div class="guide-card">
           <h3 id="guide-title" data-i18n="guide_title">Turning pages</h3>
           <p data-i18n="guide_tap">Tap the edges of the page.</p>
           <p id="guide-swipe" data-i18n="guide_swipe">You can also swipe sideways.</p>
+          <p id="guide-help" data-i18n="help_bars_hint" hidden>Tap the top of the page to show the bars.</p>
           <button id="guide-close" class="btn primary" data-i18n="guide_got_it">Got it</button>
         </div>
       </div>
@@ -189,6 +191,17 @@
             <span class="setting-label" data-i18n="streak">Streak</span>
             <span class="setting-value" id="stats-streak">—</span>
           </div>
+          <div id="help-row" hidden>
+            <div class="setting-row">
+              <span class="setting-label" data-i18n="help_label">Reading help</span>
+              <div class="theme-row" id="help-mode-row">
+                <button data-help="off" class="btn" data-i18n="help_off">Off</button>
+                <button data-help="tap" class="btn" data-i18n="help_tap">Tap</button>
+                <button data-help="all" class="btn" data-i18n="help_all">Show all</button>
+              </div>
+            </div>
+            <p id="help-status" class="hint" role="status"></p>
+          </div>
           <div class="setting-row">
             <span class="setting-label" data-i18n="translate_into">Translate into</span>
             <select id="translate-target" title="Translate into" data-i18n-title="translate_into"></select>
@@ -213,7 +226,7 @@
             <span class="setting-label" data-i18n="guide_title">Turning pages</span>
             <button id="guide-open" class="btn small" data-i18n="guide_show">Show me how</button>
           </div>
-          <p class="hint" data-i18n="immersive_hint">Tap the middle of the page to show or hide the bars.</p>
+          <p id="bars-hint" class="hint">Tap the middle of the page to show or hide the bars.</p>
           <p class="app-version" dir="auto"></p>
         </div>
       </aside>

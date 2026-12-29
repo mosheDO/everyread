@@ -419,6 +419,10 @@ foliate-view::part(head) { background: transparent; }
 /* ---------- v0.3: reader feature buttons ---------- */
 #bookmark-btn.marked { color: var(--accent); }
 #listen-btn.playing { color: var(--accent); }
+#help-btn { font-size: 13px; white-space: nowrap; }
+#help-btn.active { color: var(--accent); border-color: var(--accent); }
+#help-status { padding-top: 0; padding-bottom: 6px; line-height: 1.45; }
+#help-mode-row .btn:disabled { opacity: .4; cursor: not-allowed; }
 
 /* ---------- v0.3: text-selection bar ---------- */
 #selection-bar {
@@ -462,6 +466,8 @@ foliate-view::part(head) { background: transparent; }
 .translate-source { color: var(--fg-dim); font-style: italic; font-size: 13.5px;
   margin: 6px 0 2px; }
 .translate-result { font-size: 16px; margin: 2px 0 8px; line-height: 1.5; }
+.translate-into { display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; margin-top: 12px; color: var(--fg-dim); font-size: 13.5px; }
 .dict-note { color: var(--fg-dim); font-size: 11px; margin: 10px 0 0; opacity: .8; }
 
 /* ---------- footnote popup ---------- */
@@ -526,6 +532,7 @@ foliate-view::part(head) { background: transparent; }
   box-shadow: 0 8px 32px rgba(0,0,0,.45);
   font-size: 14px;
 }
+#dup-toast { pointer-events: none; } /* only a message: taps reach the page under it */
 #dup-toast[hidden] { display: none; }
 #sync-pill {
   position: fixed; left: 50%; bottom: calc(24px + var(--safe-bottom)); z-index: 39;

@@ -1,3 +1,5 @@
+import { isInserted } from './inserted.js' // EVERYREAD PATCH
+
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 const debounce = (f, wait, immediate) => {
@@ -100,6 +102,7 @@ const getVisibleRange = (doc, start, end, mapRect) => {
     // "createTreeWalker: parameter 1 is not of type 'Node'" and killed the
     // load/render continuation (no contents, no 'load' events, dead taps).
     if (!doc?.body) return null
+    let insertion = null
     // first get all visible nodes
     const acceptNode = node => {
         const name = node.localName?.toLowerCase()
@@ -107,6 +110,11 @@ const getVisibleRange = (doc, start, end, mapRect) => {
         if (name === 'script' || name === 'style') return FILTER_REJECT
         if (node.nodeType === 1) {
             const { left, right } = mapRect(node.getBoundingClientRect())
+            // EVERYREAD PATCH: a translation is not a place in the book
+            if (isInserted(node)) {
+                if (left < end && right > start) insertion ??= node
+                return FILTER_REJECT
+            }
             // no need to check child nodes if it's completely out of view
             if (right < start || left > end) return FILTER_REJECT
             // elements must be completely in view to be considered visible
@@ -131,6 +139,14 @@ const getVisibleRange = (doc, start, end, mapRect) => {
     const nodes = []
     for (let node = walker.nextNode(); node; node = walker.nextNode())
         nodes.push(node)
+
+    // EVERYREAD PATCH: a page can hold nothing but the rest of a translation.
+    // Falling back to the body would report the start of the chapter.
+    if (!nodes.length && insertion) {
+        const range = doc.createRange()
+        range.selectNode(insertion)
+        return range
+    }
 
     // we're only interested in the first and last visible nodes
     const from = nodes[0] ?? doc.body

@@ -2,6 +2,7 @@ import * as CFI from './epubcfi.js'
 import { TOCProgress, SectionProgress } from './progress.js'
 import { Overlayer } from './overlayer.js'
 import { textWalker } from './text-walker.js'
+import { bookNodes, toBookRange } from './inserted.js' // EVERYREAD PATCH
 
 const SEARCH_PREFIX = 'foliate-search:'
 
@@ -418,7 +419,7 @@ export class View extends HTMLElement {
     getCFI(index, range) {
         const baseCFI = this.book.sections[index].cfi ?? CFI.fake.fromIndex(index)
         if (!range) return baseCFI
-        return CFI.joinIndir(baseCFI, CFI.fromRange(range))
+        return CFI.joinIndir(baseCFI, CFI.fromRange(toBookRange(range), bookNodes))
     }
     resolveCFI(cfi) {
         if (this.book.resolveCFI)
@@ -426,7 +427,7 @@ export class View extends HTMLElement {
         else {
             const parts = CFI.parse(cfi)
             const index = CFI.fake.toIndex((parts.parent ?? parts).shift())
-            const anchor = doc => CFI.toRange(doc, parts)
+            const anchor = doc => CFI.toRange(doc, parts, bookNodes)
             return { index, anchor }
         }
     }

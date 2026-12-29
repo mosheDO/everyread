@@ -63,11 +63,21 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   scrollable, click outside to close.
 - **Dictionary**: select a single word → **Look up** shows definitions,
   phonetics and examples (free English dictionary; needs a connection).
+- **Reading help** (EPUB/MOBI/FB2; the 文A button or the Aa tab): translations
+  inside the page, for reading a whole book in a language you are still
+  learning. **Tap** shows a sentence's translation right under it (tap again to
+  hide; tap the top of the page for the bars). **Show all** puts one under every
+  paragraph, and shows percentages instead of page numbers. Uses the browser's
+  built-in [Translator API](https://developer.chrome.com/docs/ai/translator-api)
+  where there is one (Chrome on desktop, and on some Android phones): on-device,
+  no limit, nothing sent. Elsewhere only Tap works, and each tapped sentence goes
+  to MyMemory (5,000 free characters a day). Translations are kept on the device,
+  so rereading is instant and offline; they are not part of a Drive backup.
 - **Translate**: select any text — word, phrase, or sentence, any language —
   → **Translate** shows the translation with its language pair. Target
-  language configurable (Aa tab; defaults to your browser language), free
-  client-side service, 300-character selections. A small note in the popup
-  reminds that only the selected text is sent.
+  language configurable (in the popup or the Aa tab; defaults to your browser
+  language), 300-character selections. Same translators as Reading help; when the online one is used, a
+  note in the popup says that only the selected text was sent.
 - **Quotes & highlights** (EPUB/MOBI/FB2): select text → **Highlight** or
   **Quote** (with a note). Stored in IndexedDB, re-drawn on every reopen,
   listed in the menu with jump/remove — and **Export Markdown** downloads
@@ -176,7 +186,7 @@ The suite uses a fake Google. To check sync against the **real** Drive, run
 `http://localhost:5173/everyread/tests/drive_live.html` and sign in: it tries
 every operation in a temporary “Everyread test” folder.
 
-End-to-end browser suite — **405 checks, twenty-one journeys**:
+End-to-end browser suite — **442 checks, twenty-three journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -188,7 +198,7 @@ End-to-end browser suite — **405 checks, twenty-one journeys**:
 - *mobile* (iPhone 13 emulation, 390×844 touch): no horizontal overflow,
   tap-edge page turns, reader menu sheet, TOC navigation, font-size setting,
   seek slider, immersive toggle
-- *upgrade*: a pre-v0.3 (schema v1) database upgrades to v4 on load, legacy
+- *upgrade*: a pre-v0.3 (schema v1) database upgrades to v5 on load, legacy
   books are hash-backfilled, add-books works immediately after, and books
   persist across a reload — pins the stale-service-worker regression class
 - *duplicates*: re-importing the same file (and identical bytes under a
@@ -240,6 +250,10 @@ End-to-end browser suite — **405 checks, twenty-one journeys**:
 - *export*: author names in every form an EPUB can give them, repair of ones
   stored wrongly before; downloading and sharing a book from its card and from
   the reader, including cancelled and refused shares (the share sheet is stubbed)
+- *help_pages*, *help_limits* (stubbed translators): sentence and whole-page
+  translations; positions, highlights, page numbers, search and read-aloud are
+  the same with and without them; nothing goes online while the on-device
+  translator is in use; the online fallback and its daily limit
 
 `node tests/check_i18n.mjs` (also run in CI) verifies that every language has
 the same keys and that every key used in the app exists.
