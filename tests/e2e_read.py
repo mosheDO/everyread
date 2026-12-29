@@ -9,14 +9,20 @@ Run 2 — mobile journey (iPhone 13 emulation: 390x844, DPR 3, touch):
   no horizontal overflow -> tap-edge page turns -> reader menu sheet ->
   TOC navigation -> font size setting -> immersive toggle -> seek slider.
 
-Usage:  python3 tests/e2e_read.py  [base_url] [journey ...]   (default: all)
+Usage:  python3 tests/e2e_read.py  [base_url] [journey ...] [--jobs N]   (default: all, one at a time)
 Requires: playwright (pip), chromium installed via `python3 -m playwright install chromium`
 """
-import io, json, os, re, sys, time, zipfile
+import argparse, io, json, os, re, subprocess, sys, time, zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from playwright.sync_api import sync_playwright
 
-BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:4173'
+_args = argparse.ArgumentParser(description='Everyread browser tests')
+_args.add_argument('base_url', nargs='?', default='http://localhost:4173')
+_args.add_argument('journeys', nargs='*', help='only these journeys (default: all)')
+_args.add_argument('--jobs', type=int, default=1, help='how many journeys run at the same time')
+ARGS = _args.parse_intermixed_args()
+BASE = ARGS.base_url
 HERE = os.path.dirname(os.path.abspath(__file__))
 EPUB = os.path.join(HERE, 'fixtures', 'test-book.epub')
 PDF = os.path.join(HERE, 'fixtures', 'test-doc.pdf')
@@ -84,6 +90,12 @@ def show_bars(page):
         v = page.viewport_size
         page.mouse.click(v['width'] // 2, v['height'] // 2)
         page.wait_for_timeout(350)
+
+def set_language(page, lang):
+    """Change the UI language from the library."""
+    page.click('#settings-btn')
+    page.select_option('#settings-modal #reader-lang-select', lang)
+    page.click('#settings-close')
 
 # ---------------------------------------------------------------- run 1: desktop
 def desktop(p):
@@ -1814,7 +1826,7 @@ def language(p):
     ok('English browser starts in English', page.evaluate(ROOT) == ['en', 'ltr'])
     ok('empty-library message keeps its emphasis',
        page.locator('#empty-msg b').inner_text() == 'on this device')
-    page.select_option('#ui-lang-select', 'he')
+    set_language(page, 'he')
     ok('switching to Hebrew flips the shell', page.evaluate(ROOT) == ['he', 'rtl'])
     ok('library strings are Hebrew',
        'הוספת ספרים' in page.locator('label[for="file-input"]').inner_text()
@@ -1878,14 +1890,14 @@ def language(p):
     page.goto(BASE, wait_until='networkidle')
     ok('Hebrew browser starts in Hebrew', page.evaluate(ROOT) == ['he', 'rtl'])
     for lang in ('he', 'en'):
-        page.select_option('#ui-lang-select', lang)
+        set_language(page, lang)
         # scrollWidth misses overflow off the left edge in RTL: measure boxes
         off = page.evaluate("""() => [...document.querySelectorAll('#library-view .topbar *')]
             .filter(e => e.offsetParent && e.tagName !== 'OPTION')
             .map(e => e.getBoundingClientRect())
             .filter(r => r.width && (r.left < -1 || r.right > innerWidth + 1)).length""")
         ok(f'top bar fits a phone ({lang})', off == 0, f'{off} clipped')
-    page.select_option('#ui-lang-select', 'he')
+    set_language(page, 'he')
     page.screenshot(path=f'{SHOTS}/09-hebrew-mobile.png')
     page.set_input_files('#file-input', EPUB)
     page.wait_for_selector('.book-card')
@@ -1899,6 +1911,150 @@ def language(p):
 
     browser.close()
     print(f'LANGUAGE: {len(PASS) - pass_before} checks passed')
+
+# ---------------------------------------------------------------- app settings
+def settings(p):
+    """The library's settings & help window: works with no book, applies to the
+    next one, and hands its controls back to the reader's Aa tab."""
+    print('\n[settings] settings & help window')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    ctx = browser.new_context(viewport={'width': 1280, 'height': 900}, locale='en-US')
+    page = ctx.new_page()
+    page.set_default_timeout(15000)
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(BASE, wait_until='networkidle')
+    BOOK_ONLY = ('#reading-time', '#help-row', '#file-open', '#guide-open', '#bars-hint')
+    SHARED = ('#font-inc', '#font-select', '#line-inc', '#page-mode-row', '#auto-resume-toggle',
+              '#translate-target', '#reader-lang-select', '#reader-theme-row')
+
+    # ---- everything can be set with an empty library ----
+    page.click('#settings-btn')
+    ok('all app-wide settings are there with no book',
+       all(visible(page, f'#settings-modal {s}') for s in SHARED))
+    ok('rows about an open book are not', not any(visible(page, s) for s in BOOK_ONLY))
+    ok('the version is shown', page.locator('#settings-modal .app-version:visible').inner_text().startswith('Version '))
+    ok('text size starts at 100%', page.locator('#font-scale').inner_text() == '100%')
+    for _ in range(2):
+        page.click('#font-inc')
+    ok('text size changes without a book', page.locator('#font-scale').inner_text() == '130%')
+    page.select_option('#font-select', 'heebo')
+    page.click('#line-inc')
+    page.click('button[data-page-mode="chapter"]')
+    page.click('#auto-resume-toggle')
+    page.select_option('#translate-target', 'fr')
+    page.click('button[data-theme="sepia"]')
+    page.screenshot(path=f'{SHOTS}/40-settings-desktop.png')
+    page.reload(wait_until='networkidle')
+    page.click('#settings-btn')
+    ok('the choices survive a reload',
+       page.locator('#font-scale').inner_text() == '130%' and page.input_value('#font-select') == 'heebo'
+       and page.locator('#line-reset').inner_text() == '1.6'
+       and page.locator('#page-mode-row .active').get_attribute('data-page-mode') == 'chapter'
+       and page.locator('#auto-resume-toggle').inner_text() == 'Off'
+       and page.input_value('#translate-target') == 'fr'
+       and page.locator('#reader-theme-row .active').get_attribute('data-theme') == 'sepia')
+    for _ in range(12):
+        page.click('#font-inc')
+    ok('text size stops at its maximum', page.locator('#font-scale').inner_text() == '250%')
+    for _ in range(16):
+        page.click('#font-dec')
+    ok('and at its minimum', page.locator('#font-scale').inner_text() == '60%')
+
+    # ---- closing, and the way to sync ----
+    page.mouse.click(5, 450)
+    ok('a click outside closes it', not visible(page, '#settings-modal'))
+    page.click('#settings-btn')
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#settings-modal', state='hidden')
+    ok('so does Escape', visible(page, '#library-view'))
+    page.click('#settings-btn')
+    page.go_back()
+    page.wait_for_selector('#settings-modal', state='hidden')
+    ok('and Back, staying in the app', visible(page, '#library-view'))
+    page.click('#settings-btn')
+    page.click('#settings-sync')
+    ok('Drive sync opens in its place', visible(page, '#sync-modal') and not visible(page, '#settings-modal'))
+    page.go_back()
+    page.wait_for_selector('#sync-modal', state='hidden')
+    ok('one Back closes that', visible(page, '#library-view'))
+
+    # ---- the next book uses them; the Aa tab has its controls back ----
+    def open_book(title):
+        page.locator('.book-card', has_text=title).click()
+        page.wait_for_selector('#reader-view[data-ready]')
+        show_bars(page)
+        page.click('#menu-btn')
+        page.click('button[data-tab="settings"]')
+    def close_book():
+        page.keyboard.press('Escape')
+        page.keyboard.press('Escape')
+        page.wait_for_selector('#library-view:not([hidden])')
+
+    page.set_input_files('#file-input', [EPUB, PDF])
+    page.wait_for_function("() => document.querySelectorAll('.book-card').length === 2")
+    titles = page.locator('.book-card').all_inner_texts()
+    pdf = 'test-doc'
+    epub = next(x for x in titles if pdf not in x).split('\n')
+    epub = next(x for x in epub if len(x) > 5)
+    open_book(epub)
+    font = page.evaluate("""() => { const d = document.querySelector('foliate-view').renderer.getContents()[0].doc
+        return d.defaultView.getComputedStyle(d.querySelector('p')).fontFamily }""")
+    ok('a book opens with the chosen font', 'heebo' in font, font)
+    small = page.evaluate(CONTENT_FONT)
+    ok('the Aa tab has all its rows',
+       all(visible(page, f'#reader-sheet {s}') for s in (*SHARED, *BOOK_ONLY)))
+    ok('without the percentage', not visible(page, '#font-scale'))
+    for _ in range(3):
+        page.click('#font-inc')
+    page.wait_for_timeout(300)
+    ok('text size still works in the book', page.evaluate(CONTENT_FONT) > small)
+    close_book()
+    page.click('#settings-btn')
+    ok('the window shows the size chosen in the book', page.locator('#font-scale').inner_text() == '105%')
+    page.click('#settings-close')
+    open_book(pdf)
+    ok('a PDF has no font row', not visible(page, '#font-row'))
+    close_book()
+    page.click('#settings-btn')
+    ok('the font row is back after a PDF', visible(page, '#settings-modal #font-row'))
+    ok('no page errors in the settings', errors == [], str(errors[:1]))
+    ctx.close()
+
+    # ---- a phone, both languages: help opens, nothing is cut off ----
+    ctx = browser.new_context(**p.devices['iPhone 13'], locale='en-US')
+    page = ctx.new_page()
+    page.goto(BASE, wait_until='networkidle')
+    for lang, word in (('en', 'Google Drive'), ('he', 'מילון')):
+        set_language(page, lang)
+        for theme in ('light', 'sepia', 'dark'):
+            page.tap('#settings-btn')
+            page.tap(f'button[data-theme="{theme}"]')
+            page.screenshot(path=f'{SHOTS}/41-settings-{lang}-{theme}.png')
+            page.tap('#settings-close')
+        page.tap('#settings-btn')
+        ok(f'the help shows without scrolling ({lang})', page.evaluate("""() =>
+            document.querySelector('.help-topics summary').getBoundingClientRect().bottom
+              <= document.querySelector('#settings-modal .sync-card').getBoundingClientRect().bottom"""))
+        topics = page.locator('.help-topics details')
+        for i in range(topics.count()):
+            if topics.nth(i).get_attribute('open') is None:
+                topics.nth(i).locator('summary').tap()
+        ok(f'five help topics open ({lang})', topics.count() == 5
+           and all(len(x) > 80 for x in page.locator('.help-topics p:visible').all_inner_texts())
+           and word in topics.last.inner_text())
+        off = page.evaluate("""() => { const c = document.querySelector('#settings-modal .sync-card').getBoundingClientRect()
+            return [...document.querySelectorAll('#settings-modal .sync-card *')]
+              .filter(e => e.offsetParent && e.tagName !== 'OPTION')
+              .filter(e => { const r = e.getBoundingClientRect()
+                return r.width && (r.left < c.left - 1 || r.right > c.right + 1) })
+              .map(e => e.id || e.className || e.tagName) }""")
+        ok(f'the window fits a phone ({lang})', off == [], str(off))
+        topics.last.scroll_into_view_if_needed()
+        page.screenshot(path=f'{SHOTS}/42-help-{lang}.png')
+        page.tap('#settings-close')
+    browser.close()
+    print(f'SETTINGS: {len(PASS) - pass_before} checks passed')
 
 # ---------------------------------------------------------------- run 9: storage
 # every `files` row, with the size of its OPFS file (None when absent)
@@ -3436,7 +3592,7 @@ def finished(p):
     ok('reading to the end again finishes it', done() == ['test-doc'])
 
     page.set_viewport_size({'width': 390, 'height': 844})
-    page.select_option('#ui-lang-select', 'he')
+    set_language(page, 'he')
     page.wait_for_timeout(400)
     page.screenshot(path=f'{SHOTS}/finished-hebrew.png')
     ok('the section is translated', 'שסיימתי' in page.locator('.finished-heading').inner_text())
@@ -3615,21 +3771,65 @@ def export(p):
     print(f'EXPORT: {len(PASS) - pass_before} checks passed')
 
 
+# measures how quick page turns are: other browsers on the same cores would disturb it
+RUN_ALONE = {'pages'}
+
+def print_times(times):
+    if len(times) < 2: return
+    print('\nSeconds per journey:')
+    for name, seconds in sorted(times.items(), key=lambda t: -t[1]):
+        print(f'  {seconds:6.1f}  {name}')
+
+def run_parallel(names, jobs):
+    """Every journey in a process of its own; its output is printed when it ends."""
+    times, failed, checks = {}, [], 0
+
+    def run(name):
+        start = time.monotonic()
+        done = subprocess.run([sys.executable, '-u', os.path.abspath(__file__), BASE, name],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              encoding='utf-8', errors='replace')
+        return name, done, time.monotonic() - start
+
+    together = [n for n in names if n not in RUN_ALONE]
+    alone = [n for n in names if n in RUN_ALONE]
+    for group, workers in ((together, jobs), (alone, 1)):
+        with ThreadPoolExecutor(workers) as pool:
+            for future in as_completed([pool.submit(run, name) for name in group]):
+                name, done, times[name] = future.result()
+                print(f'\n===== {name} ({times[name]:.1f}s)\n{done.stdout}', flush=True)
+                passed = re.search(r'^ALL (\d+) CHECKS PASSED$', done.stdout, re.M)
+                if done.returncode or not passed:
+                    failed.append(name)
+                else:
+                    checks += int(passed[1])
+    print_times(times)
+    if failed:
+        sys.exit(f'\nFAILED JOURNEYS: {", ".join(failed)}')
+    print(f'\nALL {checks} CHECKS PASSED')
+
 def main():
     global pass_before
     journeys = [desktop, mobile, upgrade, duplicates, sync, devices, autosync, furthest, signin, intake, resume,
-                language, storage, turning, typography, pages, goto, back, awake, finished, export,
+                language, settings, storage, turning, typography, pages, goto, back, awake, finished, export,
                 help_pages, help_limits]
-    wanted = sys.argv[2:]
+    wanted = ARGS.journeys
     unknown = set(wanted) - {j.__name__ for j in journeys}
     if unknown:
         sys.exit(f'unknown journeys: {", ".join(sorted(unknown))}')
+    if ARGS.jobs < 1:
+        sys.exit('--jobs must be at least 1')
+    journeys = [j for j in journeys if not wanted or j.__name__ in wanted]
+    if ARGS.jobs > 1:
+        return run_parallel([j.__name__ for j in journeys], ARGS.jobs)
+    times = {}
     with sync_playwright() as p:
         for journey in journeys:
-            if wanted and journey.__name__ not in wanted:
-                continue
             pass_before = len(PASS)
+            start = time.monotonic()
             journey(p)
+            times[journey.__name__] = time.monotonic() - start
+    print_times(times)
     print(f'\nALL {len(PASS)} CHECKS PASSED')
 
 if __name__ == '__main__':

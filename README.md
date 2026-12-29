@@ -34,6 +34,11 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   swipes and ←/→ follow the book, even when the file declares no direction.
 - **Contents sheet**: table of contents (EPUB nav / PDF outline), current-chapter
   highlight, jump on tap.
+- **Settings & help** (⚙ in the library): the settings that apply to every book
+  — text size, font, line spacing, page numbers, open last book, translation
+  language, app language, theme — without opening one, plus Drive sync and short
+  help topics. They are the Aa tab's own controls, moved into the window while
+  it is open; rows about the open book are marked `book-only`.
 - **Settings in-reader**: text size, font and line spacing (live reflow,
   remembered for all books), theme (light/sepia/dark —
   applies to the whole shell + book, not just the page).
@@ -269,6 +274,7 @@ python3 tests/make_fixtures.py   # builds tests/fixtures/*.epub|.pdf (once)
 npm run build && npm run preview -- --port 4173 &
 python3 tests/e2e_read.py        # expects the preview server on :4173
 # only some journeys: python3 tests/e2e_read.py <base_url> storage upgrade
+# faster, 3 journeys at a time: python3 tests/e2e_read.py <base_url> --jobs 3
 ```
 
 Requires `playwright` + its chromium (`python3 -m playwright install chromium`).
@@ -305,9 +311,10 @@ a page keep using IndexedDB blobs. `navigator.storage.persist()` is requested
 to prevent eviction. Migration is one-way: `getFile` in `src/db.js` must keep
 reading both forms, and builds from before OPFS can't open migrated books.
 
-**Privacy model:** nothing is uploaded. Ever. (Optional Phase-3 sync will use
-the user's own Google Drive/Dropbox,
-zero server storage cost.)
+**Privacy model:** books stay on the device; there is no server of ours. What
+can go online, and only when the reader asks for it: Drive sync (to the user's
+own Google Drive), dictionary look-ups (the word), and translation where the
+browser has no built-in translator (the selected or tapped text, to MyMemory).
 
 ## Roadmap
 

@@ -18,12 +18,7 @@
           <input id="file-input" type="file" multiple hidden
                  accept=".epub,.mobi,.azw3,.fb2,.pdf,.cbz,.txt,.md,application/epub+zip" />
           <button id="sync-btn" class="btn icon" title="Sync with Google Drive" data-i18n-title="sync_btn_title" hidden>⇅</button>
-          <select id="ui-lang-select" class="ui-lang" title="Language" data-i18n-title="language"></select>
-          <select id="theme-select" title="Theme" data-i18n-title="theme">
-            <option value="light" data-i18n="theme_light">Light</option>
-            <option value="sepia" data-i18n="theme_sepia">Sepia</option>
-            <option value="dark" data-i18n="theme_dark">Dark</option>
-          </select>
+          <button id="settings-btn" class="btn icon" title="Settings &amp; help" data-i18n-title="settings_title">⚙︎</button>
         </div>
       </header>
 
@@ -149,11 +144,12 @@
         </div>
         <div id="sheet-tab-quotes" class="sheet-panel" hidden><div id="quotes-list"></div></div>
         <div id="sheet-tab-bookmarks" class="sheet-panel" hidden><div id="bookmarks-list"></div></div>
-        <div id="sheet-tab-settings" class="sheet-panel" hidden>
+        <div id="sheet-tab-settings" class="sheet-panel" hidden><div id="settings-rows">
           <div class="setting-row">
             <span class="setting-label" data-i18n="text_size">Text size</span>
             <div class="stepper" dir="ltr">
               <button id="font-dec" class="btn icon" title="Smaller" data-i18n-title="smaller">A−</button>
+              <span id="font-scale"></span>
               <button id="font-inc" class="btn icon" title="Larger" data-i18n-title="larger">A+</button>
             </div>
           </div>
@@ -183,7 +179,7 @@
             <span class="setting-label" data-i18n="open_last_book">Open last book</span>
             <button id="auto-resume-toggle" class="btn small" title="Resume the last-read book when the app opens" data-i18n-title="open_last_book_title">On</button>
           </div>
-          <div class="setting-row">
+          <div class="setting-row book-only">
             <span class="setting-label" data-i18n="reading_time">Reading time</span>
             <span class="setting-value" id="reading-time" data-seconds="0">0s</span>
           </div>
@@ -191,7 +187,7 @@
             <span class="setting-label" data-i18n="streak">Streak</span>
             <span class="setting-value" id="stats-streak">—</span>
           </div>
-          <div id="help-row" hidden>
+          <div id="help-row" class="book-only" hidden>
             <div class="setting-row">
               <span class="setting-label" data-i18n="help_label">Reading help</span>
               <div class="theme-row" id="help-mode-row">
@@ -218,19 +214,57 @@
               <button data-theme="dark" class="btn" data-i18n="theme_dark">Dark</button>
             </div>
           </div>
-          <div class="setting-row">
+          <div class="setting-row book-only">
             <span class="setting-label" data-i18n="book_file">Book file</span>
             <button id="file-open" class="btn small" data-i18n="share_or_download">Share or download</button>
           </div>
-          <div class="setting-row">
+          <div class="setting-row book-only">
             <span class="setting-label" data-i18n="guide_title">Turning pages</span>
             <button id="guide-open" class="btn small" data-i18n="guide_show">Show me how</button>
           </div>
-          <p id="bars-hint" class="hint">Tap the middle of the page to show or hide the bars.</p>
-          <p class="app-version" dir="auto"></p>
-        </div>
+          <p id="bars-hint" class="hint book-only">Tap the middle of the page to show or hide the bars.</p>
+          <p class="app-version book-only" dir="auto"></p>
+        </div></div>
       </aside>
     </section>
+
+    <!-- settings for the whole app, opened from the library. The controls are
+         the ones of the Aa tab: main.js moves #settings-rows here and back -->
+    <div id="settings-modal" hidden>
+      <div class="sync-card" role="dialog" aria-modal="true" aria-labelledby="settings-heading">
+        <button id="settings-close" class="btn icon small" title="Close" data-i18n-title="close">×</button>
+        <h3 id="settings-heading" data-i18n="settings_title">Settings &amp; help</h3>
+        <div id="settings-slot"></div>
+        <div class="setting-row" id="settings-sync-row">
+          <span class="setting-label" data-i18n="sync_title">Drive sync</span>
+          <button id="settings-sync" class="btn small" data-i18n="open">Open</button>
+        </div>
+        <div class="help-topics">
+          <h4 data-i18n="help_heading">Help</h4>
+          <details>
+            <summary data-i18n="about_add">Adding books</summary>
+            <p data-i18n-html="about_add_html"></p>
+          </details>
+          <details>
+            <summary data-i18n="about_turn">Turning pages</summary>
+            <p data-i18n-html="about_turn_html"></p>
+          </details>
+          <details>
+            <summary data-i18n="about_marks">Highlights, quotes and bookmarks</summary>
+            <p data-i18n-html="about_marks_html"></p>
+          </details>
+          <details>
+            <summary data-i18n="about_translate">Reading help and translation</summary>
+            <p data-i18n-html="about_translate_html"></p>
+          </details>
+          <details>
+            <summary data-i18n="about_privacy">Sync and privacy</summary>
+            <p data-i18n-html="about_privacy_html"></p>
+          </details>
+        </div>
+        <p class="app-version" dir="auto"></p>
+      </div>
+    </div>
 
     <!-- Drive sync modal -->
     <div id="sync-modal" hidden>

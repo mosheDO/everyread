@@ -25,7 +25,6 @@ const readerTitle = document.getElementById('reader-title')
 const pageFoot = document.getElementById('page-foot')
 const backBtn = document.getElementById('back-btn')
 const menuBtn = document.getElementById('menu-btn')
-const themeSelect = document.getElementById('theme-select')
 const themeMeta = document.querySelector('meta[name="theme-color"]')
 
 const sheetBackdrop = document.getElementById('sheet-backdrop')
@@ -164,18 +163,10 @@ function applyShellTheme() {
 
 function applyContentTheme() { engine?.setTheme?.(theme().content) }
 
-themeSelect.value = themeName()
-themeSelect.addEventListener('change', () => {
-  localStorage.setItem('everyread-theme', themeSelect.value)
-  applyShellTheme()
-  applyContentTheme()
-  markActiveThemeButton()
-})
 readerThemeRow.addEventListener('click', e => {
   const btn = e.target.closest('button[data-theme]')
   if (!btn) return
   localStorage.setItem('everyread-theme', btn.dataset.theme)
-  themeSelect.value = btn.dataset.theme
   applyShellTheme()
   applyContentTheme()
   markActiveThemeButton()
@@ -235,13 +226,15 @@ function closeTopLayer() {
   else if (!dictPop.hidden) closeDictPop()
   else if (!footnotePop.hidden) closeFootnotePop()
   else if (!readerSheet.hidden) closeSheet()
+  else if (!settingsModal.hidden) closeSettings()
   else if (!syncModal.hidden) closeSyncModal()
   else if (!removeModal.hidden) closeRemoveModal()
   else if (!readerView.hidden) doCloseBook()
 }
 const syncBack = handleBack({
   onBack: closeTopLayer,
-  isOpen: () => !readerView.hidden || !syncModal.hidden || !removeModal.hidden || !fileModal.hidden,
+  isOpen: () => !readerView.hidden || !settingsModal.hidden || !syncModal.hidden
+    || !removeModal.hidden || !fileModal.hidden,
 })
 
 async function pickEngine(file, format) {
@@ -272,6 +265,7 @@ async function openBook(id) {
 
   // Back can close the book while it is still loading
   const session = ++openSession
+  putSettingsBack() // a book can open by itself, at launch
   libraryView.hidden = true
   readerView.hidden = false
   readerView.classList.add('immersive') // the bars would cover the first lines
@@ -1375,8 +1369,10 @@ const fontScale = () => {
 }
 function adjustFont(delta) {
   // PDFs zoom instead (returns nothing) — that isn't a text size to remember
-  const scale = engine?.adjustFont?.(delta)
+  const scale = engine ? engine.adjustFont?.(delta)
+    : Math.min(2.5, Math.max(0.6, fontScale() + delta)) // from the library
   if (scale) localStorage.setItem('everyread-font-scale', String(scale))
+  showTypography()
 }
 fontDec.addEventListener('click', () => adjustFont(-0.15))
 fontInc.addEventListener('click', () => adjustFont(0.15))
@@ -1429,11 +1425,41 @@ async function applyTypography() {
 }
 function showTypography() {
   fontSelect.value = fontId()
+  document.getElementById('font-scale').textContent = `${Math.round(fontScale() * 100)}%`
   lineReset.textContent = lineHeight()?.toFixed(1) ?? t('line_default')
   // PDFs, comics and fixed-layout books have no text to restyle
   for (const id of ['font-row', 'line-row'])
-    document.getElementById(id).hidden = !engine?.canSetTypography
+    document.getElementById(id).hidden = !!engine && !engine.canSetTypography
 }
+
+// ---------- settings & help window (library) ----------
+// The controls exist once: they live in the reader's Aa tab and move into this
+// window while it is open. Rows about the open book (.book-only) don't show here.
+const settingsModal = document.getElementById('settings-modal')
+const settingsRows = document.getElementById('settings-rows')
+
+document.getElementById('settings-btn').addEventListener('click', () => {
+  document.getElementById('settings-slot').append(settingsRows)
+  showTypography() // the last book may have been one without these rows
+  settingsModal.hidden = false
+  settingsModal.firstElementChild.scrollTop = 0
+  syncBack()
+})
+function putSettingsBack() {
+  settingsModal.hidden = true
+  SHEET_PANELS.settings.append(settingsRows)
+}
+function closeSettings() {
+  putSettingsBack()
+  syncBack()
+}
+document.getElementById('settings-close').addEventListener('click', closeSettings)
+settingsModal.addEventListener('click', e => { if (e.target === settingsModal) closeSettings() })
+document.getElementById('settings-sync-row').hidden = !isPremium()
+document.getElementById('settings-sync').addEventListener('click', () => {
+  putSettingsBack()
+  openSyncModal()
+})
 
 // ---------- progress slider ----------
 
@@ -1461,12 +1487,13 @@ const syncEmailEl = document.getElementById('sync-email')
 const syncStatusEl = document.getElementById('sync-status')
 const syncLastEl = document.getElementById('sync-last')
 
-syncBtn.addEventListener('click', () => {
+function openSyncModal() {
   syncModal.hidden = false
   preloadGis()
   syncBack()
   refreshSyncUI()
-})
+}
+syncBtn.addEventListener('click', openSyncModal)
 function closeSyncModal() {
   syncModal.hidden = true
   syncBack()

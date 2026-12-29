@@ -101,6 +101,21 @@ export default {
     guide_tap: 'Tap the edges of the page.', guide_swipe: 'You can also swipe sideways.',
     guide_got_it: 'Got it',
 
+    // settings & help window (library)
+    settings_title: 'Settings & help',
+    open: 'Open',
+    help_heading: 'Help',
+    about_add: 'Adding books',
+    about_add_html: 'Tap <b>Add books</b> and choose EPUB, MOBI, AZW3, FB2, CBZ, PDF, TXT or MD files. On a computer you can also drag them onto the library. If you installed the app on an Android phone, you can share a book to Everyread from other apps. A book you already have is skipped.',
+    about_turn: 'Turning pages',
+    about_turn_html: 'Tap the left or right edge of the page, or swipe sideways in EPUB-type books. On a keyboard, use the arrow keys or Space. Tap the <b>middle</b> of the page to show or hide the bars; <b>☰</b> has the contents, search and settings. Text files scroll instead.',
+    about_marks: 'Highlights, quotes and bookmarks',
+    about_marks_html: 'Select text, then tap <b>Highlight</b>, or <b>Quote</b> to add a note. Tap <b>☆</b> to bookmark a page. You will find them all under <b>☰</b>, where you can also export your quotes as a Markdown file.',
+    about_translate: 'Reading help and translation',
+    about_translate_html: 'In EPUB-type books, tap <b>文A</b> to turn on reading help. With <b>Tap</b>, tapping a sentence shows its translation under it. <b>Show all</b> translates every paragraph, if your browser has a built-in translator. In any book where you can select text, select some and tap <b>Translate</b>. Choose the language under “Translate into”.',
+    about_privacy: 'Sync and privacy',
+    about_privacy_html: 'Your books stay <b>on this device</b> and open without a connection. If you turn on Drive sync, they are also backed up to your own Google Drive. Two other things use the internet: words you <b>look up</b> go to an online dictionary, and text you translate goes to an online service if your browser can’t translate it by itself.',
+
     // text selection, dictionary, translation
     sel_highlight: 'Highlight', sel_highlight_title: 'Mark this text',
     sel_quote: 'Quote', sel_quote_title: 'Save as a quote (with a note)',

@@ -50,7 +50,7 @@ jobs:
         run: |
           npm run preview -- --port 4173 &
           sleep 3
-          python3 tests/e2e_read.py http://localhost:4173/everyread/
+          python3 -u tests/e2e_read.py http://localhost:4173/everyread/ --jobs 3
 
       - name: Upload failure screenshots
         if: failure()
