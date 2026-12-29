@@ -9,7 +9,7 @@ import { ensureToken, forgetToken, getUserEmail, hasToken, preloadGis } from './
 import { backupToDrive, restoreFromDrive, pullFromDrive, deleteFromDrive, isFurther } from './sync.js'
 import * as googleConfig from './config.js'
 import { handleBack } from './back.js'
-import { bookFile, canShare, saveFile } from './book-file.js'
+import { bookFile, canShare, fileName, saveFile } from './book-file.js'
 import { createWakeLock } from './wake-lock.js'
 import { icon } from './icons.js'
 import { FONTS, loadFont } from './fonts.js'
@@ -1120,7 +1120,7 @@ function exportQuotes() {
     }
   }
   const blob = new Blob([lines.join('\n')], { type: 'text/markdown' })
-  saveFile(blob, `everyread-quotes-${title.replace(/[^\w-]+/g, '_')}.md`)
+  saveFile(blob, fileName({ title: `everyread-quotes-${title}`, format: 'md' }))
 }
 
 async function renderBookmarks() {

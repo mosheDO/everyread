@@ -459,7 +459,7 @@ def desktop(p):
         page.locator('.quote-export button').click()
     dl = dl_info.value
     ok('quotes export downloads a Markdown file',
-       dl.suggested_filename.startswith('everyread-quotes-'), dl.suggested_filename)
+       dl.suggested_filename == 'everyread-quotes-Everyread Test Book.md', dl.suggested_filename)
     saved_text = page.locator('.quote-row .quote-text').first.inner_text().strip()
     export_content = open(dl.path(), encoding='utf-8').read()
     ok('export file contains the saved highlight', saved_text in export_content,
@@ -3778,6 +3778,36 @@ def export(p):
     ok('Escape leaves the book open', visible(page, '#reader-view'))
     open_from_book()
     ok('download from the open book', download() == ('One a b - Ann Zed.epub', one))
+
+    # ---- quotes of a book with a pointed Hebrew title ----
+    page.goto(BASE, wait_until='networkidle')
+    page.set_input_files('#file-input', files={'name': 'pointed.epub', 'mimeType': '',
+        'buffer': epub_variant('שָׁלוֹם: עולם', '<dc:creator>Dan</dc:creator>')})
+    card('Dan').click()
+    page.wait_for_selector('#reader-view[data-ready]')
+    page.evaluate("""() => {
+        const doc = document.querySelector('foliate-view').renderer.getContents()[0].doc
+        const walker = doc.createTreeWalker(doc.body, 4 /* text nodes */)
+        let node = walker.nextNode()
+        while (node && !node.nodeValue.trim()) node = walker.nextNode()
+        const range = doc.createRange()
+        range.setStart(node, 0)
+        range.setEnd(node, Math.min(7, node.nodeValue.length))
+        const sel = doc.getSelection()
+        sel.removeAllRanges()
+        sel.addRange(range)
+        doc.dispatchEvent(new Event('selectionchange'))
+    }""")
+    page.wait_for_selector('#selection-bar:not([hidden])')
+    page.click('#sel-highlight')
+    show_bars(page)
+    page.click('#menu-btn')
+    page.click('#sheet-tabs [data-tab="quotes"]')
+    page.wait_for_selector('.quote-row')
+    with page.expect_download() as info:
+        page.locator('.quote-export button').click()
+    ok('quotes export keeps a pointed Hebrew title',
+       info.value.suggested_filename == 'everyread-quotes-שָׁלוֹם עולם.md', info.value.suggested_filename)
     ok('no page errors during export', errors == [], str(errors[:1]))
 
     # ---- phone, Hebrew ----

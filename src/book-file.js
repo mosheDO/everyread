@@ -10,7 +10,7 @@ const TYPES = {
 }
 
 /** "Title - Author.ext", without what file systems don't allow. */
-function fileName({ title, author, format }) {
+export function fileName({ title, author, format }) {
   const clean = s => (s ?? '').replace(/[\\/:*?"<>|\p{Cc}]+/gu, ' ').replace(/\s+/g, ' ').trim()
   const base = [clean(title), clean(author)].filter(Boolean).join(' - ')
   // file systems count bytes (255): 80 characters fit in any script
