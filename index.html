@@ -8,17 +8,34 @@
   <title>Everyread</title>
 </head>
 <body>
+  <!-- icons: used with <use href="#i-…"> here and by src/icons.js -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-gear" viewBox="0 0 24 24"><path d="M10.36 4.89L10.44 2.12L13.56 2.12L13.64 4.89L15.87 5.81L17.88 3.91L20.09 6.12L18.19 8.13L19.11 10.36L21.88 10.44L21.88 13.56L19.11 13.64L18.19 15.87L20.09 17.88L17.88 20.09L15.87 18.19L13.64 19.11L13.56 21.88L10.44 21.88L10.36 19.11L8.13 18.19L6.12 20.09L3.91 17.88L5.81 15.87L4.89 13.64L2.12 13.56L2.12 10.44L4.89 10.36L5.81 8.13L3.91 6.12L6.12 3.91L8.13 5.81Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-sync" viewBox="0 0 24 24"><path d="M20 11A8 8 0 0 0 5.6 7.2L3 10M3 4v6h6M4 13a8 8 0 0 0 14.4 3.8L21 14M21 20v-6h-6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H4M11 5l-7 7 7 7"/></symbol>
+    <symbol id="i-forward" viewBox="0 0 24 24"><path d="M4 12h16M13 5l7 7-7 7"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M12.00 3.00L14.53 9.32L21.32 9.77L16.09 14.13L17.76 20.73L12.00 17.10L6.24 20.73L7.91 14.13L2.68 9.77L9.47 9.32Z"/></symbol>
+    <symbol id="i-star-filled" viewBox="0 0 24 24"><path d="M12.00 3.00L14.53 9.32L21.32 9.77L16.09 14.13L17.76 20.73L12.00 17.10L6.24 20.73L7.91 14.13L2.68 9.77L9.47 9.32Z" fill="currentColor"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15L19.5 12z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  </svg>
   <div id="app">
     <!-- Library view -->
     <section id="library-view">
       <header class="topbar">
         <h1>Everyread</h1>
         <div class="topbar-actions">
-          <label class="btn primary" for="file-input" title="Add books" data-i18n-title="add_books">+ <span class="long" data-i18n="add_books">Add books</span></label>
+          <label class="btn primary" for="file-input" aria-label="Add books" data-i18n-aria="add_books" title="Add books" data-i18n-title="add_books"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg><span class="long" data-i18n="add_books">Add books</span></label>
           <input id="file-input" type="file" multiple hidden
                  accept=".epub,.mobi,.azw3,.fb2,.pdf,.cbz,.txt,.md,application/epub+zip" />
-          <button id="sync-btn" class="btn icon" title="Sync with Google Drive" data-i18n-title="sync_btn_title" hidden>⇅</button>
-          <button id="settings-btn" class="btn icon" title="Settings &amp; help" data-i18n-title="settings_title">⚙︎</button>
+          <button id="sync-btn" class="btn icon" aria-label="Sync with Google Drive" data-i18n-aria="sync_btn_title" title="Sync with Google Drive" data-i18n-title="sync_btn_title" hidden><svg class="ico" aria-hidden="true"><use href="#i-sync"/></svg></button>
+          <button id="settings-btn" class="btn icon" aria-label="Settings &amp; help" data-i18n-aria="settings_title" title="Settings &amp; help" data-i18n-title="settings_title"><svg class="ico" aria-hidden="true"><use href="#i-gear"/></svg></button>
         </div>
       </header>
 
@@ -48,12 +65,12 @@
     <!-- Reader view -->
     <section id="reader-view" hidden>
       <header class="topbar reader-bar" id="reader-topbar">
-        <button id="back-btn" class="btn icon" title="Back to library" data-i18n-title="back_to_library">←</button>
+        <button id="back-btn" class="btn icon" aria-label="Back to library" data-i18n-aria="back_to_library" title="Back to library" data-i18n-title="back_to_library"><svg class="ico" aria-hidden="true"><use href="#i-back"/></svg></button>
         <div id="reader-title" class="reader-title" dir="auto"></div>
-        <button id="bookmark-btn" class="btn icon" title="Bookmark this page" hidden>☆</button>
-        <button id="listen-btn" class="btn icon" title="Read aloud" hidden>▶︎</button>
-        <button id="help-btn" class="btn icon" title="Reading help: translations in the page" data-i18n-title="help_title" aria-pressed="false" hidden>文A</button>
-        <button id="menu-btn" class="btn icon" title="Contents &amp; settings" data-i18n-title="menu_title">☰</button>
+        <button id="bookmark-btn" class="btn icon" aria-label="Bookmark this page" title="Bookmark this page" hidden><svg class="ico" aria-hidden="true"><use href="#i-star"/></svg></button>
+        <button id="listen-btn" class="btn icon" aria-label="Read aloud" title="Read aloud" hidden><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg></button>
+        <button id="help-btn" class="btn icon" aria-label="Reading help: translations in the page" data-i18n-aria="help_title" title="Reading help: translations in the page" data-i18n-title="help_title" aria-pressed="false" hidden>文A</button>
+        <button id="menu-btn" class="btn icon" aria-label="Contents &amp; settings" data-i18n-aria="menu_title" title="Contents &amp; settings" data-i18n-title="menu_title"><svg class="ico" aria-hidden="true"><use href="#i-menu"/></svg></button>
       </header>
 
       <!-- ltr: the engines set the book's own direction; the shell's must not leak in -->
@@ -76,14 +93,14 @@
           <button id="sel-quote" class="btn small primary" title="Save as a quote (with a note)" data-i18n-title="sel_quote_title" data-i18n="sel_quote">Quote</button>
           <button id="sel-lookup" class="btn small" title="Define (English dictionary)" data-i18n-title="sel_lookup_title" data-i18n="sel_lookup">Look up</button>
           <button id="sel-translate" class="btn small" title="Translate the selection" data-i18n-title="sel_translate_title" data-i18n="sel_translate">Translate</button>
-          <button id="sel-dismiss" class="btn icon small" title="Dismiss" data-i18n-title="sel_dismiss">×</button>
+          <button id="sel-dismiss" class="btn icon small" aria-label="Dismiss" data-i18n-aria="sel_dismiss" title="Dismiss" data-i18n-title="sel_dismiss"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
         </div>
       </div>
 
       <!-- dictionary popup -->
       <div id="dict-pop" hidden>
         <div class="dict-card">
-          <button id="dict-close" class="btn icon small" title="Close" data-i18n-title="close">×</button>
+          <button id="dict-close" class="btn icon small" aria-label="Close" data-i18n-aria="close" title="Close" data-i18n-title="close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
           <div id="dict-body"></div>
         </div>
       </div>
@@ -91,7 +108,7 @@
       <!-- footnote popup -->
       <div id="footnote-pop" hidden>
         <div class="footnote-card">
-          <button id="footnote-close" class="btn icon small" title="Close" data-i18n-title="close">×</button>
+          <button id="footnote-close" class="btn icon small" aria-label="Close" data-i18n-aria="close" title="Close" data-i18n-title="close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
           <div id="footnote-body" dir="ltr"></div>
         </div>
       </div>
@@ -148,9 +165,9 @@
           <div class="setting-row">
             <span class="setting-label" data-i18n="text_size">Text size</span>
             <div class="stepper" dir="ltr">
-              <button id="font-dec" class="btn icon" title="Smaller" data-i18n-title="smaller">A−</button>
+              <button id="font-dec" class="btn icon" aria-label="Smaller" data-i18n-aria="smaller" title="Smaller" data-i18n-title="smaller">A−</button>
               <span id="font-scale"></span>
-              <button id="font-inc" class="btn icon" title="Larger" data-i18n-title="larger">A+</button>
+              <button id="font-inc" class="btn icon" aria-label="Larger" data-i18n-aria="larger" title="Larger" data-i18n-title="larger">A+</button>
             </div>
           </div>
           <div class="setting-row" id="font-row">
@@ -162,9 +179,9 @@
           <div class="setting-row" id="line-row">
             <span class="setting-label" data-i18n="line_spacing">Line spacing</span>
             <div class="stepper" dir="ltr">
-              <button id="line-dec" class="btn icon" title="Tighter lines" data-i18n-title="line_tighter">−</button>
+              <button id="line-dec" class="btn icon" aria-label="Tighter lines" data-i18n-aria="line_tighter" title="Tighter lines" data-i18n-title="line_tighter"><svg class="ico" aria-hidden="true"><use href="#i-minus"/></svg></button>
               <button id="line-reset" class="btn" title="Back to default" data-i18n-title="line_reset"></button>
-              <button id="line-inc" class="btn icon" title="Looser lines" data-i18n-title="line_looser">+</button>
+              <button id="line-inc" class="btn icon" aria-label="Looser lines" data-i18n-aria="line_looser" title="Looser lines" data-i18n-title="line_looser"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
             </div>
           </div>
           <div class="setting-row">
@@ -232,7 +249,7 @@
          the ones of the Aa tab: main.js moves #settings-rows here and back -->
     <div id="settings-modal" hidden>
       <div class="sync-card" role="dialog" aria-modal="true" aria-labelledby="settings-heading">
-        <button id="settings-close" class="btn icon small" title="Close" data-i18n-title="close">×</button>
+        <button id="settings-close" class="btn icon small" aria-label="Close" data-i18n-aria="close" title="Close" data-i18n-title="close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
         <h3 id="settings-heading" data-i18n="settings_title">Settings &amp; help</h3>
         <div id="settings-slot"></div>
         <div class="setting-row" id="settings-sync-row">
@@ -269,7 +286,7 @@
     <!-- Drive sync modal -->
     <div id="sync-modal" hidden>
       <div class="sync-card">
-        <button id="sync-close" class="btn icon small" title="Close" data-i18n-title="close">×</button>
+        <button id="sync-close" class="btn icon small" aria-label="Close" data-i18n-aria="close" title="Close" data-i18n-title="close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
         <h3 data-i18n="sync_title">Drive sync</h3>
         <p class="sync-sub" data-i18n-html="sync_pitch_html">Your books back up to <b>your own Google Drive</b>
           — a visible “Everyread” folder. Nothing is stored on any server of ours,
@@ -325,7 +342,7 @@
     <!-- signed in to Drive, but Google needs a tap before syncing -->
     <div id="sync-pill" hidden>
       <button id="sync-pill-go" class="btn small primary" data-i18n="tap_to_sync">Tap to sync</button>
-      <button id="sync-pill-close" class="btn icon small" title="Close" data-i18n-title="close">×</button>
+      <button id="sync-pill-close" class="btn icon small" aria-label="Close" data-i18n-aria="close" title="Close" data-i18n-title="close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
     <!-- import notices: duplicates skipped -->
     <div id="dup-toast" hidden><span></span></div>

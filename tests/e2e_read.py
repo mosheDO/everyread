@@ -91,6 +91,20 @@ def show_bars(page):
         page.mouse.click(v['width'] // 2, v['height'] // 2)
         page.wait_for_timeout(350)
 
+# icon buttons that are too small, off-centre, or whose symbol does not exist
+BAD_ICONS = """
+([bar, min]) => [...document.querySelectorAll(bar + ' .btn.icon')].filter(b => b.offsetParent).filter(b => {
+  const i = b.querySelector('.ico')
+  if (!i) return b.id !== 'help-btn'
+  const r = b.getBoundingClientRect(), s = i.getBoundingClientRect()
+  return s.width < min || s.height < min || r.width < 38 || r.height < 38
+    || !document.querySelector(i.firstElementChild.getAttribute('href'))
+    || Math.abs(r.left + r.right - s.left - s.right) > 2 || Math.abs(r.top + r.bottom - s.top - s.bottom) > 2
+}).map(b => b.id)"""
+
+def icon_of(page, button):
+    return page.locator(f'{button} use').get_attribute('href')
+
 def set_language(page, lang):
     """Change the UI language from the library."""
     page.click('#settings-btn')
@@ -301,6 +315,7 @@ def desktop(p):
     page.wait_for_timeout(400)
     ok('bookmark icon turns marked', page.evaluate(
         "() => document.getElementById('bookmark-btn').classList.contains('marked')"))
+    ok('the star is filled', icon_of(page, '#bookmark-btn') == '#i-star-filled')
     show_bars(page)
     page.click('#menu-btn')
     page.click('button[data-tab="bookmarks"]')
@@ -471,11 +486,13 @@ def desktop(p):
     page.wait_for_timeout(500)
     ok('listen button enters playing state', page.evaluate(
         "() => document.getElementById('listen-btn').classList.contains('playing')"))
+    ok('and shows pause', icon_of(page, '#listen-btn') == '#i-pause')
     show_bars(page)
     page.click('#listen-btn')
     page.wait_for_timeout(300)
     ok('listen button stops', page.evaluate(
         "() => !document.getElementById('listen-btn').classList.contains('playing')"))
+    ok('and shows play', icon_of(page, '#listen-btn') == '#i-play')
 
     print('[desktop] close, library shows progress')
     page.keyboard.press('Escape')
@@ -524,6 +541,7 @@ def desktop(p):
     show_bars(page)
     page.click('#bookmark-btn')
     page.wait_for_timeout(400)
+    ok('a PDF has no listen button', not visible(page, '#listen-btn'))
     ok('PDF bookmark saved (icon marked)', page.evaluate(
         "() => document.getElementById('bookmark-btn').classList.contains('marked')"))
     page.keyboard.press('ArrowRight')
@@ -639,6 +657,16 @@ def mobile(p):
     ok('left-edge tap turned back', f2 < f1 - 0.001, f'{f1:.4f} -> {f2:.4f}')
 
     print('[mobile] reader menu sheet + TOC')
+    show_bars(page)
+    page.set_viewport_size({'width': 360, 'height': 740})
+    page.wait_for_timeout(300)
+    bad = page.evaluate(BAD_ICONS, ['#reader-topbar', 20])
+    ok('reader icons are large and centred', bad == [], str(bad))
+    ok('all of them fit at 360px, with room for the title', page.evaluate("""() => {
+        const bar = document.querySelector('#reader-topbar')
+        return bar.scrollWidth <= bar.clientWidth && document.querySelector('#reader-title').clientWidth >= 90 }"""))
+    page.set_viewport_size({'width': w, 'height': h})
+    page.wait_for_timeout(300)
     show_bars(page)
     page.locator('#menu-btn').tap()
     page.wait_for_selector('#reader-sheet:not([hidden])')
@@ -1927,6 +1955,9 @@ def settings(p):
     BOOK_ONLY = ('#reading-time', '#help-row', '#file-open', '#guide-open', '#bars-hint')
     SHARED = ('#font-inc', '#font-select', '#line-inc', '#page-mode-row', '#auto-resume-toggle',
               '#translate-target', '#reader-lang-select', '#reader-theme-row')
+
+    ok('settings and sync have large, centred icons', visible(page, '#settings-btn') and visible(page, '#sync-btn')
+       and page.evaluate(BAD_ICONS, ['#library-view', 20]) == [], str(page.evaluate(BAD_ICONS, ['#library-view', 20])))
 
     # ---- everything can be set with an empty library ----
     page.click('#settings-btn')

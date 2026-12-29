@@ -2,6 +2,7 @@
 // search/sort toolbar, a "continue reading" banner and the finished books.
 
 import * as db from './db.js'
+import { icon } from './icons.js'
 import { t, tf } from './i18n.js'
 
 const grid = document.getElementById('library-grid')
@@ -185,7 +186,7 @@ export async function render() {
     info.append(name, sub)
     const arrow = document.createElement('span')
     arrow.className = 'continue-arrow'
-    arrow.textContent = '→'
+    arrow.append(icon('forward'))
     continueCard.append(cover, info, arrow)
   }
 
@@ -261,19 +262,22 @@ function bookCard(b, state) {
 
   const del = document.createElement('button')
   del.className = 'card-delete'
-  del.textContent = '×'
+  del.append(icon('close'))
   del.title = t('remove')
+  del.setAttribute('aria-label', del.title)
 
   const finish = document.createElement('button')
   finish.className = 'card-finish'
-  finish.textContent = '✓'
+  finish.append(icon('check'))
   finish.title = finished ? t('mark_unfinished') : t('mark_finished')
+  finish.setAttribute('aria-label', finish.title)
   finish.setAttribute('aria-pressed', String(finished))
 
   const file = document.createElement('button')
   file.className = 'card-file'
-  file.textContent = '⤓'
+  file.append(icon('download'))
   file.title = t('share_or_download')
+  file.setAttribute('aria-label', file.title)
 
   card.append(coverWrap, title, author, track, finish, file, del)
   return card

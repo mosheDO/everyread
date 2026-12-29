@@ -11,6 +11,7 @@ import * as googleConfig from './config.js'
 import { handleBack } from './back.js'
 import { bookFile, canShare, saveFile } from './book-file.js'
 import { createWakeLock } from './wake-lock.js'
+import { icon } from './icons.js'
 import { FONTS, loadFont } from './fonts.js'
 import { isPremium } from './premium.js'
 import {
@@ -1098,9 +1099,10 @@ function bookmarkAtCurrentPosition() {
 function refreshBookmarkIcon() {
   if (!engine?.getLocation) return
   const marked = bookmarkAtCurrentPosition()
-  bookmarkBtn.textContent = marked ? '★' : '☆'
+  bookmarkBtn.replaceChildren(icon(marked ? 'star-filled' : 'star'))
   bookmarkBtn.classList.toggle('marked', !!marked)
   bookmarkBtn.title = marked ? t('remove_bookmark') : t('bookmark_page')
+  bookmarkBtn.setAttribute('aria-label', bookmarkBtn.title)
 }
 
 // quotes/highlights of the current book as a Markdown file
@@ -1165,9 +1167,10 @@ async function renderBookmarks() {
 let ttsPlaying = false
 
 function updateListenBtn() {
-  listenBtn.textContent = ttsPlaying ? '⏸' : '▶︎'
+  listenBtn.replaceChildren(icon(ttsPlaying ? 'pause' : 'play'))
   listenBtn.classList.toggle('playing', ttsPlaying)
   listenBtn.title = ttsPlaying ? t('stop_reading') : t('read_aloud')
+  listenBtn.setAttribute('aria-label', listenBtn.title)
 }
 
 listenBtn.addEventListener('click', () => (ttsPlaying ? stopTTS() : startTTS()))

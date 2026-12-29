@@ -56,7 +56,20 @@ html, body {
 }
 .btn:hover { background: rgba(128, 128, 128, 0.2); }
 .btn.primary { background: var(--accent); color: #221a10; font-weight: 600; border: none; }
-.btn.icon { padding: 6px 11px; }
+.btn.icon {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  min-width: 40px; min-height: 40px; padding: 0 8px; font-size: 17px; line-height: 1;
+}
+.btn.icon.small { min-width: 32px; min-height: 32px; padding: 0 6px; }
+.btn.icon[hidden] { display: none; }
+label.btn { display: inline-flex; align-items: center; gap: 6px; }
+
+/* icons (symbols in index.html): sized here, never by the device's fonts */
+.ico {
+  display: block; flex: none; width: 22px; height: 22px;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.btn.small .ico, label.btn .ico { width: 18px; height: 18px; }
 
 select {
   background: rgba(128,128,128,.1); color: var(--fg);
@@ -125,17 +138,18 @@ select {
   position: absolute; top: 6px; inset-inline-end: 6px;
   background: rgba(10,12,18,.8); border: none; color: var(--fg-dim);
   width: 30px; height: 30px; border-radius: 50%; cursor: pointer; display: none;
-  font-size: 15px; line-height: 1;
+  align-items: center; justify-content: center; padding: 0;
 }
+:is(.card-delete, .card-finish, .card-file) .ico { width: 17px; height: 17px; }
 .card-finish { inset-inline: 6px auto; }
 .card-file { inset-inline: 0; margin-inline: auto; }
-.book-card:hover :is(.card-delete, .card-finish, .card-file), .card-finish:focus-visible { display: block; }
+.book-card:hover :is(.card-delete, .card-finish, .card-file), .card-finish:focus-visible { display: flex; }
 :is(.card-finish, .card-file):hover { color: var(--accent); }
-.book-card.finished .card-finish { display: block; background: var(--accent); color: #221a10; font-weight: 700; }
+.book-card.finished .card-finish { display: flex; background: var(--accent); color: #221a10; }
 .card-delete:hover { color: var(--danger); }
 /* no hover on touch — always offer the affordance there */
 @media (pointer: coarse) {
-  .book-card :is(.card-delete, .card-finish, .card-file) { display: block; opacity: .8; }
+  .book-card :is(.card-delete, .card-finish, .card-file) { display: flex; opacity: .8; }
 }
 
 .finished-heading {
@@ -372,7 +386,7 @@ foliate-view.fixed-layout { margin-bottom: 20px; }
   .topbar { padding-left: calc(10px + var(--safe-left)); padding-right: calc(10px + var(--safe-right)); gap: 8px; }
   .topbar h1 { font-size: 16px; }
   .btn { padding: 7px 10px; font-size: 13.5px; }
-  .btn.icon { padding: 5px 9px; }
+  .btn.icon:not(.small) { min-width: 38px; min-height: 38px; padding: 0 7px; font-size: 16px; }
   #library-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; padding: 10px; }
   .reader-bar { gap: 6px; }
 }
@@ -414,12 +428,12 @@ foliate-view::part(head) { background: transparent; }
 .continue-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .continue-info strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .continue-info span { font-size: 12.5px; color: var(--fg-dim); }
-.continue-arrow { flex: none; color: var(--accent); font-size: 18px; }
+.continue-arrow { flex: none; color: var(--accent); }
 
 /* ---------- v0.3: reader feature buttons ---------- */
 #bookmark-btn.marked { color: var(--accent); }
 #listen-btn.playing { color: var(--accent); }
-#help-btn { font-size: 13px; white-space: nowrap; }
+#help-btn { font-size: 15px; white-space: nowrap; }
 #help-btn.active { color: var(--accent); border-color: var(--accent); }
 #help-status { padding-top: 0; padding-bottom: 6px; line-height: 1.45; }
 #help-mode-row .btn:disabled { opacity: .4; cursor: not-allowed; }
@@ -552,6 +566,7 @@ foliate-view::part(head) { background: transparent; }
   position: relative; min-width: 0; min-height: 0; width: auto; height: 20px; padding: 0 8px;
   background: none; border: none; color: var(--accent); font-size: 12px; line-height: 20px;
 }
+#reader-view:not([hidden]) ~ #sync-pill .ico { width: 14px; height: 14px; }
 #reader-view:not([hidden]) ~ #sync-pill .btn::after { content: ''; position: absolute; inset: -14px 0 0; }
 /* the bars are out: just above the seek bar */
 #reader-view:not([hidden], .immersive) ~ #sync-pill {
