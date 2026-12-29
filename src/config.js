@@ -8,3 +8,10 @@ export const getClientId = () =>
   || null
 
 export const isGoogleConfigured = () => !!getClientId()
+
+// GoatCounter site code (the name before .goatcounter.com), see visit-count.js.
+// Public by design. Unset = no visits are counted.
+export const getCounterCode = () =>
+  localStorage.getItem('everyread-goatcounter')
+  || import.meta.env.VITE_GOATCOUNTER_CODE
+  || null

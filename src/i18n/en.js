@@ -115,6 +115,9 @@ export default {
     about_translate_html: 'In EPUB-type books, tap <b>文A</b> to turn on reading help. With <b>Tap</b>, tapping a sentence shows its translation under it. <b>Show all</b> translates every paragraph, if your browser has a built-in translator. In any book where you can select text, select some and tap <b>Translate</b>. Choose the language under “Translate into”.',
     about_privacy: 'Sync and privacy',
     about_privacy_html: 'Your books stay <b>on this device</b> and open without a connection. If you turn on Drive sync, they are also backed up to your own Google Drive. Two other things use the internet: words you <b>look up</b> go to an online dictionary, and text you translate goes to an online service if your browser can’t translate it by itself.',
+    count_visits: 'Count my visits',
+    count_visits_title: 'Tell us once a day that the app was opened',
+    about_count_html: 'To know how many people use Everyread, the app also tells a counting service, GoatCounter, <b>once a day</b> that it was opened. The service sees the type and language of the browser, the country, whether the app is installed, and the site that linked here. It uses no cookies, and nothing about you or your books is sent. To stop this, turn off <b>Count my visits</b>.',
 
     // text selection, dictionary, translation
     sel_highlight: 'Highlight', sel_highlight_title: 'Mark this text',

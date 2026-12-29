@@ -184,6 +184,17 @@ users (the e2e suite stubs Google, so CI works without this):
    Until then only the listed test users can sign in. Everyone uses their own
    Google account and their own Drive.
 
+## Visitor counter
+
+The live app counts how many devices open it, with
+[GoatCounter](https://www.goatcounter.com) (`src/visit-count.js`): one request
+per device per day, no cookies and no script of theirs. Paths: `/everyread/` is
+the browser, `/everyread/installed` the installed app. Readers can turn it off in
+Settings & help. To enable it, create a GoatCounter account and add its site code
+(the name before `.goatcounter.com`) as a repository *variable* named
+`VITE_GOATCOUNTER_CODE`, then re-run the deploy. Without it nothing is counted
+and the switch is hidden.
+
 ## Testing
 
 The suite uses a fake Google. To check sync against the **real** Drive, run
@@ -191,7 +202,7 @@ The suite uses a fake Google. To check sync against the **real** Drive, run
 `http://localhost:5173/everyread/tests/drive_live.html` and sign in: it tries
 every operation in a temporary “Everyread test” folder.
 
-End-to-end browser suite — **442 checks, twenty-three journeys**:
+End-to-end browser suite — **503 checks, twenty-five journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -259,6 +270,9 @@ End-to-end browser suite — **442 checks, twenty-three journeys**:
   translations; positions, highlights, page numbers, search and read-aloud are
   the same with and without them; nothing goes online while the on-device
   translator is in use; the online fallback and its daily limit
+- *visits* (stubbed GoatCounter): one count per day with nothing about the books
+  in it, the switch that stops it, a retry when it was blocked, and no trace of it
+  in builds without a site code
 
 `node tests/check_i18n.mjs` (also run in CI) verifies that every language has
 the same keys and that every key used in the app exists.
@@ -290,6 +304,7 @@ index.html
     ├── filestore.js             book files in OPFS
     ├── back.js                  Back button (phone, arrow, Escape)
     ├── wake-lock.js             keeps the screen on while reading
+    ├── visit-count.js           one anonymous "opened" a day (GoatCounter)
     ├── fonts.js                 bundled reading fonts (Fontsource, OFL)
     ├── i18n.js, i18n/           UI strings per language + shell direction
     ├── library.js               library grid, import (click + drag&drop), delete
@@ -315,6 +330,9 @@ reading both forms, and builds from before OPFS can't open migrated books.
 can go online, and only when the reader asks for it: Drive sync (to the user's
 own Google Drive), dictionary look-ups (the word), and translation where the
 browser has no built-in translator (the selected or tapped text, to MyMemory).
+One thing goes online by itself, until the reader turns it off: once a day the
+live app tells GoatCounter that it was opened (see *Visitor counter*); nothing
+about the reader's books is in it.
 
 ## Roadmap
 

@@ -14,6 +14,7 @@ Requires: playwright (pip), chromium installed via `python3 -m playwright instal
 """
 import argparse, io, json, os, re, subprocess, sys, time, zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import sync_playwright
 
@@ -3832,6 +3833,81 @@ def export(p):
     print(f'EXPORT: {len(PASS) - pass_before} checks passed')
 
 
+# ---------------------------------------------------------------- visits
+def visits(p):
+    """The daily visit count: what is sent, how often, and the switch."""
+    print('\n[visits] visitor counter')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    ctx = browser.new_context(locale='en-US')
+    sent, errors, blocked = [], [], [False]
+    def counter(route):
+        sent.append(route.request)
+        if blocked[0]: return route.abort()
+        route.fulfill(status=200, content_type='image/gif', body='')
+    ctx.route('**/*.goatcounter.com/**', counter)
+    page = ctx.new_page()
+    page.set_default_timeout(15000)
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    COUNTED = "() => !!localStorage.getItem('everyread-visit-counted')"
+
+    page.goto(BASE, wait_until='networkidle')
+    page.click('#settings-btn')
+    ok('without a site code nothing is sent', sent == [])
+    ok('and there is no switch or text about it',
+       page.locator('#count-row').is_hidden() and page.locator('#about-count').get_attribute('hidden') is not None)
+
+    page.evaluate("() => localStorage.setItem('everyread-goatcounter', 'stub')")
+    page.goto(BASE, wait_until='networkidle', referer='https://news.example/post?user=7')
+    page.wait_for_function(COUNTED)
+    ok('a launch is counted once', len(sent) == 1, str(len(sent)))
+    url = urlsplit(sent[0].url)
+    query = parse_qs(url.query)
+    ok('at the counter of the site code', (url.hostname, url.path) == ('stub.goatcounter.com', '/count'), sent[0].url)
+    ok('it says only "opened" and the linking site', set(query) == {'p', 'r', 'rnd'}
+       and query['p'] == ['/everyread/'] and query['r'][0].startswith('https://news.example/')
+       and 'user' not in query['r'][0], str(query))
+    ok('no address of ours in the headers', 'referer' not in sent[0].headers, str(sent[0].headers))
+
+    page.set_input_files('#file-input', EPUB)
+    page.wait_for_selector('.book-card')
+    page.reload(wait_until='networkidle')
+    ok('not again on the same day', len(sent) == 1, str(len(sent)))
+
+    page.evaluate("() => localStorage.setItem('everyread-visit-counted', '2020-1-1')")
+    page.evaluate("() => document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_function("() => localStorage.getItem('everyread-visit-counted') !== '2020-1-1'")
+    ok('an app left open is counted on the next day', len(sent) == 2, str(len(sent)))
+    ok('nothing about the books is sent', set(parse_qs(urlsplit(sent[1].url).query)) <= {'p', 'r', 'rnd'}
+       and sent[1].post_data is None, sent[1].url)
+
+    blocked[0] = True
+    page.evaluate("() => localStorage.removeItem('everyread-visit-counted')")
+    page.reload(wait_until='networkidle')
+    ok('a blocked count is not marked as done', len(sent) == 3 and not page.evaluate(COUNTED), str(len(sent)))
+    blocked[0] = False
+    page.evaluate("() => window.dispatchEvent(new Event('online'))")
+    page.wait_for_function(COUNTED)
+    ok('and is sent when the connection is back', len(sent) == 4, str(len(sent)))
+
+    page.click('#settings-btn')
+    ok('the switch is on at first', page.locator('#count-toggle').inner_text() == 'On')
+    page.locator('.help-topics summary').last.click()
+    ok('the privacy topic explains it', page.locator('#about-count').is_visible())
+    page.screenshot(path=f'{SHOTS}/visits.png')
+    page.click('#count-toggle')
+    ok('it turns off', page.locator('#count-toggle').inner_text() == 'Off')
+    page.evaluate("() => localStorage.removeItem('everyread-visit-counted')")
+    page.reload(wait_until='networkidle')
+    page.evaluate("() => window.dispatchEvent(new Event('online'))")
+    page.wait_for_timeout(300)
+    ok('then nothing is sent', len(sent) == 4, str(len(sent)))
+    page.click('#settings-btn')
+    ok('and it stays off', page.locator('#count-toggle').inner_text() == 'Off')
+    ok('no page errors', errors == [], str(errors[:1]))
+    browser.close()
+    print(f'VISITS: {len(PASS) - pass_before} checks passed')
+
+
 # measures how quick page turns are: other browsers on the same cores would disturb it
 RUN_ALONE = {'pages'}
 
@@ -3873,7 +3949,7 @@ def main():
     global pass_before
     journeys = [desktop, mobile, upgrade, duplicates, sync, devices, autosync, furthest, signin, intake, resume,
                 language, settings, storage, turning, typography, pages, goto, back, awake, finished, export,
-                help_pages, help_limits]
+                help_pages, help_limits, visits]
     wanted = ARGS.journeys
     unknown = set(wanted) - {j.__name__ for j in journeys}
     if unknown:

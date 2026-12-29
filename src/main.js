@@ -14,6 +14,7 @@ import { createWakeLock } from './wake-lock.js'
 import { icon } from './icons.js'
 import { FONTS, loadFont } from './fonts.js'
 import { isPremium } from './premium.js'
+import { countVisit, countsVisits, setCountsVisits } from './visit-count.js'
 import {
   TRANSLATE_LANGS, translate, sourceOf, translateTarget, setTranslateTarget, baseLang, deviceStatus, prepareDevice,
 } from './translate.js'
@@ -1464,6 +1465,18 @@ document.getElementById('settings-sync').addEventListener('click', () => {
   openSyncModal()
 })
 
+// ---------- visit counter (only in builds that have one) ----------
+const countToggle = document.getElementById('count-toggle')
+for (const id of ['count-row', 'about-count']) document.getElementById(id).hidden = !googleConfig.getCounterCode()
+countToggle.addEventListener('click', () => {
+  setCountsVisits(!countsVisits())
+  updateCountToggle()
+})
+function updateCountToggle() {
+  countToggle.textContent = countsVisits() ? t('on') : t('off')
+  countToggle.classList.toggle('active', countsVisits())
+}
+
 // ---------- progress slider ----------
 
 let seekTimer = null
@@ -1812,6 +1825,7 @@ function refreshUiText() {
   for (const sel of langSelects) sel.value = uiLang()
   fillTranslateTargets()
   updateAutoResumeToggle()
+  updateCountToggle()
   updateListenBtn()
   showTypography()
   showHelp()
@@ -1906,12 +1920,15 @@ async function writeStateNow() {
   catch (e) { console.error('everyread: failed to flush reading state', e) }
 }
 document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState === 'visible') return autoSync()
+  if (document.visibilityState === 'visible') {
+    countVisit() // an installed app can stay open for days
+    return autoSync()
+  }
   await flushStateNow()
   autoSync({ pull: false }) // the app may be frozen any moment: only send
 })
 window.addEventListener('pagehide', flushStateNow)
-window.addEventListener('online', () => autoSync())
+window.addEventListener('online', () => { countVisit(); autoSync() })
 
 // ---------- boot ----------
 
@@ -1940,6 +1957,7 @@ markActiveThemeButton()
 markActivePageMode()
 refreshUiText()
 noticeUpdate()
+countVisit()
 db.requestPersistence()
 db.repairNames()
   .catch(e => console.error('everyread: repairing book names failed', e))
