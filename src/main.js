@@ -5,7 +5,7 @@ import './styles.css'
 import { registerSW } from 'virtual:pwa-register'
 import * as db from './db.js'
 import { findFix, sayAs, wordOf } from './say-as.js'
-import { initLibrary, render, importFiles, showAppToast } from './library.js'
+import { initLibrary, render, importFiles, addMissingPdfCovers, showAppToast } from './library.js'
 import { ensureToken, forgetToken, getUserEmail, hasToken, preloadGis } from './drive.js'
 import { backupToDrive, restoreFromDrive, pullFromDrive, deleteFromDrive, isFurther } from './sync.js'
 import * as googleConfig from './config.js'
@@ -2120,7 +2120,8 @@ db.repairNames()
 syncBtn.hidden = !isPremium() // premium preview: visible to all until licensing lands
 pickUpSharedFiles()
 // Background upkeep waits until the reader's own book is open: move legacy
-// blobs to OPFS, then hash pre-hash records so duplicate detection covers them.
+// blobs to OPFS, hash pre-hash records so duplicate detection covers them, then
+// draw the covers PDFs are missing.
 maybeAutoResume()
   .catch(e => console.error('everyread: auto-resume failed', e))
   .then(() => refreshSyncPill())
@@ -2128,3 +2129,5 @@ maybeAutoResume()
   .catch(e => console.error('everyread: moving books to OPFS failed', e))
   .then(() => db.backfillHashes())
   .catch(() => {})
+  .then(() => addMissingPdfCovers())
+  .catch(e => console.error('everyread: adding PDF covers failed', e))

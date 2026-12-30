@@ -148,7 +148,9 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   with a small notice; different editions import normally. Libraries from
   before this feature are backfilled in the background.
 - **PDF**: smooth crossfaded page turns with adjacent-page prefetch, pinch zoom,
-  fit-page re-layout on resize/rotation.
+  fit-page re-layout on resize/rotation. The library shows the first page as the
+  cover, and the PDF's own title and author when it has usable ones; PDFs added
+  before this get their cover in the background.
 
 ## Run it
 
@@ -209,7 +211,7 @@ The suite uses a fake Google. To check sync against the **real** Drive, run
 `http://localhost:5173/everyread/tests/drive_live.html` and sign in: it tries
 every operation in a temporary “Everyread test” folder.
 
-End-to-end browser suite — **608 checks, thirty journeys**:
+End-to-end browser suite — **634 checks, thirty-one journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -295,6 +297,9 @@ End-to-end browser suite — **608 checks, thirty journeys**:
   resumes, speaks whole sentences in the book's language (English, Hebrew, none
   or a wrong one given), says when there is no voice for it;
   choosing a voice; correcting how a word is said, follows into the next chapter and stops at the end of the book
+- *covers*: a PDF's first page is its cover, its title and author are used unless
+  they are junk; PDFs already in the library get covers at launch, and damaged or
+  deleted ones don't get in the way
 - *errors*: damaged books lead back to the library with a message, also at
   launch; unsupported files and failed saves are named and don't stop the other
   files, in imports, shares and Drive restores

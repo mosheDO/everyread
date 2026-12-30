@@ -104,6 +104,12 @@ export async function importFiles(fileList, { silent = false, addedText } = {}) 
         meta.author = r.metadata.author || ''
         try { meta.cover = await r.getCover() } catch { /* some books have no cover */ }
         r.destroy()
+      } else if (fmt === 'pdf') {
+        const { readPdfInfo } = await import('./engines/pdf-engine.js')
+        const info = await readPdfInfo(file)
+        meta.title = info.title ?? undefined // else the file name
+        meta.author = info.author ?? ''
+        meta.cover = info.cover
       }
     } catch { /* keep filename as title */ }
     finally { tmp?.remove() }
@@ -119,6 +125,53 @@ export async function importFiles(fileList, { silent = false, addedText } = {}) 
   }
   showImportNotice(result, { silent, addedText })
   return result
+}
+
+const MAX_COVER_TRIES = 2
+const idle = () => new Promise(r => globalThis.requestIdleCallback
+  ? requestIdleCallback(r, { timeout: 2000 }) : setTimeout(r, 200))
+
+/** Draw covers for the PDFs that have none (added before there were any), one
+ *  at a time in the background. Titles stay as the reader knows them. */
+export async function addMissingPdfCovers() {
+  const run = async () => {
+    const missing = (await db.listBooks()).filter(b =>
+      b.format === 'pdf' && !b.cover && (b.coverTries ?? 0) < MAX_COVER_TRIES)
+    if (!missing.length) return
+    const { readPdfInfo } = await import('./engines/pdf-engine.js')
+    for (const { id, coverTries = 0 } of missing) {
+      await idle()
+      try {
+        // counted before trying: a PDF that crashes the tab can't do so at
+        // every launch
+        if (!await db.updateBook(id, { coverTries: coverTries + 1 })) continue
+        const file = await db.getFile(id)
+        const cover = file && (await readPdfInfo(file)).cover
+        if (cover && await db.updateBook(id, { cover })) showCover(id, cover)
+      } catch (e) {
+        console.warn('everyread: no cover for a PDF', e)
+      }
+    }
+  }
+  // one tab at a time; a second tab simply skips
+  if (!navigator.locks) return run()
+  return navigator.locks.request('everyread-pdf-covers', { ifAvailable: true },
+    lock => lock && run())
+}
+
+// put a new cover in place, without rebuilding the library under the reader
+function showCover(id, cover) {
+  for (const card of [...grid.querySelectorAll('.book-card'), continueCard]) {
+    if (card.dataset.id === id)
+      card.querySelector('.cover-wrap, .continue-cover')?.replaceChildren(coverImage(cover))
+  }
+}
+
+function coverImage(cover) {
+  const img = document.createElement('img')
+  img.src = URL.createObjectURL(cover)
+  img.alt = ''
+  return img
 }
 
 // transient notice (duplicates, shared/launched imports)
@@ -195,10 +248,7 @@ export async function render() {
     const cover = document.createElement('span')
     cover.className = 'continue-cover'
     if (b.cover) {
-      const img = document.createElement('img')
-      img.src = URL.createObjectURL(b.cover)
-      img.alt = ''
-      cover.append(img)
+      cover.append(coverImage(b.cover))
     } else {
       cover.textContent = (b.title ?? '?')[0]?.toUpperCase() ?? '?'
     }
@@ -258,10 +308,7 @@ function bookCard(b, state) {
   const coverWrap = document.createElement('div')
   coverWrap.className = 'cover-wrap'
   if (b.cover) {
-    const img = document.createElement('img')
-    img.src = URL.createObjectURL(b.cover)
-    img.alt = ''
-    coverWrap.append(img)
+    coverWrap.append(coverImage(b.cover))
   } else {
     const badge = document.createElement('span')
     badge.className = 'format-badge'
