@@ -4,7 +4,8 @@
 import './styles.css'
 import { registerSW } from 'virtual:pwa-register'
 import * as db from './db.js'
-import { findFix, sayAs, wordOf } from './say-as.js'
+import { findFix, wordOf } from './say-as.js'
+import { createReadAloud, langBase } from './read-aloud.js'
 import { initLibrary, render, importFiles, addMissingPdfCovers, showAppToast } from './library.js'
 import { ensureToken, forgetToken, getUserEmail, hasToken, preloadGis } from './drive.js'
 import { backupToDrive, restoreFromDrive, pullFromDrive, deleteFromDrive, isFurther } from './sync.js'
@@ -222,7 +223,7 @@ backBtn.addEventListener('click', () => doCloseBook())
 
 // ---------- Back (phone button, on-screen arrow, Escape) ----------
 
-const wakeLock = createWakeLock({ busy: () => ttsPlaying })
+const wakeLock = createWakeLock({ busy: () => aloud.isPlaying() })
 
 /** Close the topmost open thing; the book itself comes last. */
 function closeTopLayer() {
@@ -500,7 +501,7 @@ async function closeBook() {
   refreshReadingTime = null
   pageGuide.hidden = true
   closeSheet()
-  stopTTS()
+  aloud.stop()
   try { engine?.clearSearch?.() } catch { /* pdf/text engines don't have it */ }
   hideSelectionBar()
   readerView.classList.remove('immersive')
@@ -647,7 +648,7 @@ function selectSheetTab(tab) {
     panel.hidden = name !== tab
   if (tab === 'toc') { updateGoto(true); showTocPages(); scrollToCurrentChapter() }
   if (tab === 'quotes') renderQuotes()
-  if (tab === 'settings') fillVoices()
+  if (tab === 'settings') aloud.fillVoices()
   if (tab === 'bookmarks') renderBookmarks()
 }
 
@@ -1191,126 +1192,12 @@ async function renderBookmarks() {
   }
 }
 
-// ---------- read aloud (TTS, reflowable formats) ----------
-
-let ttsPlaying = false
-// Every start and stop begins a new run. A cancelled utterance reports its end
-// late, maybe after the next start: callbacks of an older run do nothing.
-let ttsRun = 0
-let utterance = null // kept: Chrome may drop an unreferenced one before 'end'
-
-function updateListenBtn() {
-  listenBtn.replaceChildren(icon(ttsPlaying ? 'pause' : 'play'))
-  listenBtn.classList.toggle('playing', ttsPlaying)
-  listenBtn.title = ttsPlaying ? t('stop_reading') : t('read_aloud')
-  listenBtn.setAttribute('aria-label', listenBtn.title)
-}
-
-listenBtn.addEventListener('click', () => (ttsPlaying ? stopTTS() : startTTS()))
-
-function stopTTS() {
-  ttsPlaying = false
-  ttsRun++
-  utterance = null
-  updateListenBtn()
-  engine?.clearSpoken?.()
-  try { speechSynthesis?.cancel?.() } catch { /* noop */ }
-}
-
-// Speak from the current page onward, then follow into the next chapters until
-// stopped. After a pause on the same page: from the interrupted sentence.
-async function startTTS() {
-  if (!engine?.initTTS) return
-  if (!('speechSynthesis' in window)) {
-    alert(t('no_tts'))
-    return
-  }
-  const run = ++ttsRun
-  ttsPlaying = true
-  updateListenBtn()
-  try {
-    await Promise.all([engine.initTTS(), voicesReady()])
-    if (run === ttsRun) speakBlocks(engine.speakFromPage(), run)
-  } catch (e) {
-    console.error('everyread: TTS failed', e)
-    if (run === ttsRun) stopTTS()
-  }
-}
-
-// tts.js yields SSML per block: <speak>…<mark name="n"/>…</speak>, with a mark
-// before each sentence. Split on marks so each utterance highlights its text
-// while spoken.
-function parseSSML(ssml) {
-  const doc = new DOMParser().parseFromString(ssml, 'application/xml')
-  if (doc.querySelector('parsererror')) return []
-  const segments = []
-  let current = { mark: null, text: '' }
-  const walk = node => {
-    for (const child of node.childNodes) {
-      if (child.nodeType === 3 || child.nodeType === 4) { current.text += child.nodeValue; continue }
-      if (child.localName === 'mark') {
-        if (current.text.trim()) segments.push(current)
-        current = { mark: child.getAttribute('name'), text: '' }
-        continue
-      }
-      walk(child)
-      if (child.localName === 'break') current.text += ' '
-    }
-  }
-  walk(doc.documentElement)
-  if (current.text.trim()) segments.push(current)
-  return segments
-}
-
-// Browsers may load the list of voices only when it is first asked for.
-async function voicesReady() {
-  for (let i = 0; i < 10 && !speechSynthesis.getVoices?.().length; i++)
-    await new Promise(r => setTimeout(r, 100))
-}
-
-// The voice for a language: the same region if there is one, and one on the
-// device before an online one. Android writes "he_IL", or "iw" for Hebrew.
-const langTag = l => (l ?? '').replaceAll('_', '-').toLowerCase().replace(/^iw\b/, 'he')
-const langBase = l => langTag(l).split('-')[0]
-const spokenLang = () => engine?.getSpokenLanguage?.() || navigator.language
-function voicesFor(lang) {
-  const score = v => (v.localService ? 2 : 0) + (langTag(v.lang) === langTag(lang) ? 1 : 0)
-  return (globalThis.speechSynthesis?.getVoices?.() ?? [])
-    .filter(v => langBase(v.lang) === langBase(lang))
-    .sort((a, b) => score(b) - score(a))
-}
-/** The voice the reader chose for this language, else the best one. */
-function pickVoice(lang) {
-  const voices = voicesFor(lang), chosen = localStorage.getItem(voiceKey(lang))
-  return voices.find(v => v.voiceURI === chosen) ?? voices[0] ?? null
-}
-
-const voiceKey = lang => `everyread-voice-${langBase(lang)}`
-const voiceSelect = document.getElementById('voice-select')
-function fillVoices() {
-  const lang = spokenLang(), voices = engine?.initTTS ? voicesFor(lang) : []
-  document.getElementById('voice-row').hidden = !voices.length
-  if (!voices.length) return
-  voiceSelect.replaceChildren(new Option(t('voice_auto'), ''), ...voices.map(v =>
-    new Option(v.localService ? v.name : `${v.name} · ${t('voice_online')}`, v.voiceURI)))
-  const chosen = localStorage.getItem(voiceKey(lang))
-  voiceSelect.value = voices.some(v => v.voiceURI === chosen) ? chosen : ''
-  document.getElementById('voice-note').hidden = pickVoice(lang).localService
-}
-voiceSelect.addEventListener('change', () => {
-  const key = voiceKey(spokenLang())
-  if (voiceSelect.value) localStorage.setItem(key, voiceSelect.value)
-  else localStorage.removeItem(key)
-  fillVoices()
-  if (ttsPlaying) { stopTTS(); startTTS() } // the same sentence again
+// ---------- read aloud (reflowable formats) ----------
+const aloud = createReadAloud({
+  getEngine: () => engine,
+  getWordFixes: () => wordFixes,
+  onNoVoice: lang => showAppToast(tf('no_voice', langName(langBase(lang))), 9000),
 })
-globalThis.speechSynthesis?.addEventListener?.('voiceschanged', () => {
-  if (!SHEET_PANELS.settings.hidden) fillVoices()
-})
-
-function tellNoVoice(lang) {
-  showAppToast(tf('no_voice', langName(langBase(lang))), 9000)
-}
 
 // ---------- how a word is said: the reader's corrections ----------
 const sayModal = document.getElementById('say-modal')
@@ -1322,38 +1209,27 @@ let sayKey = null // the correction being changed
 selSayBtn.addEventListener('click', () => {
   const word = wordOf(currentSelection?.text ?? '')
   if (!word) return
-  stopTTS()
+  aloud.stop()
   hideSelectionBar()
   sayKey = findFix(word, wordFixes)
   sayWord.value = sayKey ?? word
   sayInput.value = sayKey ? wordFixes[sayKey] : word
   sayRemoveBtn.hidden = !sayKey
-  document.getElementById('say-hint').hidden = langBase(spokenLang()) !== 'he'
+  document.getElementById('say-hint').hidden = langBase(aloud.spokenLang()) !== 'he'
   sayModal.hidden = false
   syncBack()
   sayInput.focus()
 })
 function closeSayModal() {
-  stopTTS()
+  aloud.stop()
   sayModal.hidden = true
   syncBack()
 }
 document.getElementById('say-cancel').addEventListener('click', closeSayModal)
 sayModal.addEventListener('click', e => { if (e.target === sayModal) closeSayModal() })
 
-document.getElementById('say-listen').addEventListener('click', async () => {
-  if (!('speechSynthesis' in window)) return alert(t('no_tts'))
-  stopTTS()
-  const run = ttsRun
-  await voicesReady()
-  if (run !== ttsRun) return
-  const lang = spokenLang(), voice = pickVoice(lang)
-  if (!voice) return tellNoVoice(lang)
-  const u = utterance = new SpeechSynthesisUtterance(sayInput.value.trim() || sayWord.value)
-  u.lang = lang
-  u.voice = voice
-  speechSynthesis.speak(u)
-})
+document.getElementById('say-listen').addEventListener('click', () =>
+  aloud.sayOnce(sayInput.value.trim() || sayWord.value))
 
 async function saveWordFix(spoken) {
   const bookId = activeBookId, word = wordOf(sayWord.value)
@@ -1370,70 +1246,6 @@ document.getElementById('say-form').addEventListener('submit', e => {
   saveWordFix(spoken === sayWord.value.trim() ? '' : spoken)
 })
 sayRemoveBtn.addEventListener('click', () => saveWordFix(''))
-
-function speakBlocks(ssml, run) {
-  if (run !== ttsRun) return
-  const segments = parseSSML(ssml ?? '')
-  if (!segments.length) return continueTTS(run)
-  const tts = engine.getTTS()
-  const lang = spokenLang()
-  const voice = pickVoice(lang)
-  // the browser would take a voice of another language
-  if (!voice && speechSynthesis.getVoices?.().length) {
-    stopTTS()
-    return tellNoVoice(lang)
-  }
-  let i = 0
-  const speakSegment = () => {
-    if (run !== ttsRun) return
-    const seg = segments[i]
-    if (!seg) return continueTTS(run)
-    const u = utterance = new SpeechSynthesisUtterance(sayAs(seg.text, wordFixes))
-    u.lang = lang
-    if (voice) u.voice = voice
-    u.onstart = () => {
-      if (run !== ttsRun || !seg.mark) return
-      try { tts?.setMark(seg.mark) } catch { /* noop */ }
-    }
-    u.onend = () => { i++; speakSegment() }
-    // going on would leaf through the book in silence, e.g. without a voice
-    u.onerror = e => {
-      if (run !== ttsRun) return
-      console.warn('everyread: speech failed', e.error)
-      stopTTS()
-    }
-    try { speechSynthesis.speak(u) } catch { return stopTTS() }
-    // headless/browsers with no voices never fire onend — don't hang forever
-    if (!speechSynthesis.getVoices?.().length) {
-      setTimeout(() => {
-        if (run === ttsRun && !speechSynthesis.speaking && !speechSynthesis.pending) stopTTS()
-      }, 2500)
-    }
-  }
-  speakSegment()
-}
-
-// block list exhausted → next block, crossing sections when needed
-async function continueTTS(run) {
-  if (run !== ttsRun) return
-  try {
-    const tts = engine.getTTS()
-    const next = tts?.next()
-    if (next) return speakBlocks(next, run)
-    // End of the chapter. Not a page turn: its last sentence may go on over
-    // more pages, and the chapter would start again.
-    await engine.nextSection()
-    if (run !== ttsRun) return
-    await engine.initTTS()
-    if (run !== ttsRun) return
-    const fresh = engine.getTTS()
-    if (!fresh || fresh === tts) return stopTTS() // end of the book
-    speakBlocks(fresh.start(), run)
-  } catch (e) {
-    console.error('everyread: TTS failed', e)
-    if (run === ttsRun) stopTTS()
-  }
-}
 
 // ---------- TOC ----------
 
@@ -1984,7 +1796,7 @@ function refreshUiText() {
   fillTranslateTargets()
   updateAutoResumeToggle()
   updateCountToggle()
-  updateListenBtn()
+  aloud.refreshLabels()
   showTypography()
   showHelp()
   refreshReadingTime?.()
