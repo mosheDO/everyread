@@ -1213,6 +1213,7 @@ function stopTTS() {
   ttsRun++
   utterance = null
   updateListenBtn()
+  engine?.clearSpoken?.()
   try { speechSynthesis?.cancel?.() } catch { /* noop */ }
 }
 
