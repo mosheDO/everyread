@@ -3812,7 +3812,10 @@ def export(p):
     ok('search finds it by author', card('One').count() == 1)
     page.fill('#library-search', '')
     page.select_option('#library-sort', 'author')
-    page.wait_for_function("() => document.querySelectorAll('.book-card').length === 2")
+    # both cards may still be in the old order for a moment
+    page.wait_for_function("""() => {
+        const names = document.querySelectorAll('.book-author')
+        return names.length === 2 && names[0].textContent === 'Ann Zed' }""")
     names = page.locator('.book-author').all_inner_texts()
     ok('sorting by author works', names == ['Ann Zed', 'Bob Young, Cy Xu'], str(names))
 
