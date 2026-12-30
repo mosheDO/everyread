@@ -15,7 +15,7 @@ and works fully offline.
 | Format | Engine | License |
 |---|---|---|
 | EPUB 2/3, MOBI, AZW3/KF8, FB2, CBZ | foliate-js **1.0.1, vendored** (`src/vendor/foliate-js/`, see `VENDORED.md` for local patches) | MIT |
-| PDF | [pdf.js](https://github.com/mozilla/pdf.js) — A/B-canvas crossfade, pinch zoom | Apache-2.0 |
+| PDF | [pdf.js](https://github.com/mozilla/pdf.js) — crossfaded page turns, pinch zoom | Apache-2.0 |
 | TXT, Markdown | built-in | — |
 
 Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
@@ -256,7 +256,8 @@ End-to-end browser suite — **608 checks, thirty journeys**:
   deleting frees the file, and everything works when OPFS is unavailable
 - *turning* (Pixel 7 emulation): real touch gestures — slow, wobbly and quick
   taps, flicks, paused and cancelled swipes — each turn exactly one page (or
-  none); the first-time guide; right-to-left books; reduced motion
+  none); the first-time guide; right-to-left books; reduced motion;
+  quick turns, zooming and closing while a PDF page is still being drawn
 - *typography*: every bundled font loads (Latin and Hebrew letters), line spacing
   and size apply over the book's own styles and are remembered; the page
   fills the screen in EPUB, PDF and TXT and the bars leave it alone
@@ -337,7 +338,7 @@ index.html
     ├── engines/
     │   ├── foliate-engine.js    EPUB/MOBI/FB2/CBZ via <foliate-view>
     │   ├── page-counter.js      real page counts, laid out in the background
-    │   ├── pdf-engine.js        PDF via pdf.js (A/B canvas, pinch zoom)
+    │   ├── pdf-engine.js        PDF via pdf.js (canvas crossfade, pinch zoom)
     │   └── text-engine.js       TXT/Markdown scrollable reader
     ├── vendor/foliate-js/       vendored engine (patches documented in VENDORED.md)
     └── styles.css

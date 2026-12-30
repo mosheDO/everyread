@@ -1,5 +1,5 @@
 // Engine for PDF, powered by pdf.js (Apache-2.0).
-// A/B canvas crossfade for smooth page turns + adjacent-page prefetch + pinch zoom.
+// Canvas crossfade for smooth page turns + adjacent-page prefetch + pinch zoom.
 
 import * as pdfjs from 'pdfjs-dist'
 // Vite: give the pdf.js worker a stable asset URL (also precached by the PWA build).
@@ -23,16 +23,17 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
   scroll.append(stage)
   container.append(scroll)
 
-  let current = clampPage(page, total)
+  let current = clampPage(page, total) // the page shown
+  let wanted = current   // the page asked for last; turns count from here
+  let direction = 1      // of the last turn: the next page to prepare
   // the last page is the end of the book, as in the other engines
   const fractionNow = () => current >= total ? 1 : (current - 1) / total
   let scaleDelta = 1.0   // relative to fit-page
-  let rendering = false
-  let queued = null      // page number queued behind an in-flight render
+  let closed = false
 
-  // two stacked canvases: swap them for a crossfade on every page turn
-  const canvases = [makeCanvas(), makeCanvas()]
-  let front = 0
+  // Three stacked canvases: the page shown, the one fading out after a turn,
+  // and a spare. Only the spare is ever drawn on.
+  let [front, fading, spare] = [makeCanvas(), makeCanvas(), makeCanvas()]
   function makeCanvas() {
     const c = document.createElement('canvas')
     c.className = 'pdf-page back'
@@ -119,12 +120,8 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
     clearSearchHits()
     if (m.page !== current || !m.rects?.length) return
     const p = await doc.getPage(m.page)
-    const vp1 = p.getViewport({ scale: 1 })
-    const availW = scroll.clientWidth - 24
-    const availH = scroll.clientHeight - 40
-    const fit = availW > 0 && availH > 0
-      ? Math.min(availW / vp1.width, availH / vp1.height) : 1
-    const vp = p.getViewport({ scale: fit * scaleDelta })
+    if (m.page !== current) return // turned meanwhile
+    const vp = fitViewport(p)
     // apply the viewport transform manually (pdf.js v6 dropped the
     // convertToViewportRectangle helper): [a,b,c,d,e,f] affine on (x, y)
     const t = vp.transform
@@ -144,8 +141,7 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
     }
   }
 
-  async function renderPageInto(canvas, pageNum, baseScale) {
-    const p = await doc.getPage(pageNum)
+  function fitViewport(p) {
     // Fit the ENTIRE page: both dimensions must fit the scroll viewport.
     // (Fit-width alone cut tall pages in half on desktop windows even though
     // the whole page fits when scaled to the available height.)
@@ -155,66 +151,125 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
     const fit = availW > 0 && availH > 0
       ? Math.min(availW / vp1.width, availH / vp1.height)
       : (Math.min(container.clientWidth, 900) - 24) / vp1.width // pre-layout fallback
-    const scale = fit * baseScale
-    const dpr = window.devicePixelRatio || 1
-    const vp = p.getViewport({ scale })
-    canvas.width = Math.floor(vp.width * dpr)
-    canvas.height = Math.floor(vp.height * dpr)
-    canvas.style.width = `${vp.width}px`
-    canvas.style.height = `${vp.height}px`
-    await p.render({
-      canvasContext: canvas.getContext('2d'),
-      viewport: vp,
-      transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null,
-    }).promise
-    return vp
+    return p.getViewport({ scale: fit * scaleDelta })
   }
 
-  const containerSize = () => `${container.clientWidth}x${container.clientHeight}`
-  async function render(showPage = current) {
-    if (rendering) { queued = showPage; return }
-    rendering = true
-    const size = containerSize()
-    try {
-      const back = 1 - front
-      const vp = await renderPageInto(canvases[back], showPage, scaleDelta)
-      // size the stage BEFORE revealing to avoid layout jumps
-      layout(vp.width, vp.height)
-      canvases[back].classList.replace('back', 'front')
-      canvases[front].classList.replace('front', 'back')
-      front = back
-      current = showPage
-      clearSearchHits() // matches refer to the previous page
-      onPage?.({
-        page: current, total, fraction: fractionNow(),
-        label: `${current} / ${total}`,
+  // ---- drawing: one job at a time, always on the spare canvas ----
+  let job = null       // being drawn, or drawn and waiting for its turn
+  let shownKey = null  // what the front canvas shows
+  // everything a drawing depends on: with the same key it can be used as it is
+  const keyOf = n =>
+    [n, scaleDelta, container.clientWidth, container.clientHeight, window.devicePixelRatio || 1].join()
+
+  function draw(pageNum) {
+    const j = { key: keyOf(pageNum), page: pageNum, canvas: spare, vp: null, task: null,
+                done: false, cancelled: false }
+    j.finished = (async () => {
+      const p = await doc.getPage(pageNum)
+      if (j.cancelled) return
+      const vp = j.vp = fitViewport(p)
+      const dpr = window.devicePixelRatio || 1
+      const { canvas } = j
+      canvas.width = Math.floor(vp.width * dpr)
+      canvas.height = Math.floor(vp.height * dpr)
+      canvas.style.width = `${vp.width}px`
+      canvas.style.height = `${vp.height}px`
+      j.task = p.render({
+        canvasContext: canvas.getContext('2d'),
+        viewport: vp,
+        transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null,
       })
-    } finally {
-      rendering = false
-      // always drain the queue; re-render only if the page actually differs
-      // (a stale `queued === current` used to linger and hijack the NEXT
-      // render, e.g. jumping to a search result then snapping back)
-      if (queued != null) {
-        const q = queued
-        queued = null
-        if (q !== current) return void render(q).catch(() => {})
+      await j.task.promise
+      j.done = true
+    })()
+    // a failed preparation is forgotten: the turn itself tries again
+    j.finished.catch(() => { if (job === j) job = null })
+    return j
+  }
+
+  // pdf.js refuses a canvas that is still being drawn on: wait until it is free
+  async function dropJob() {
+    const j = job
+    job = null
+    if (!j || j.done) return
+    j.cancelled = true
+    j.task?.cancel()
+    await j.finished.catch(() => {}) // RenderingCancelledException
+  }
+
+  function reveal(j) {
+    job = null
+    // size the stage BEFORE revealing to avoid layout jumps
+    layout(j.vp.width, j.vp.height)
+    j.canvas.classList.replace('back', 'front')
+    front.classList.replace('front', 'back')
+    ;[front, fading, spare] = [j.canvas, front, fading]
+    current = j.page
+    shownKey = j.key
+    clearSearchHits() // matches refer to the previous page
+    onPage?.({
+      page: current, total, fraction: fractionNow(),
+      label: `${current} / ${total}`,
+    })
+  }
+
+  // Draw until the wanted page is shown at the present zoom and size. Requests
+  // made meanwhile only change what is wanted; a page being drawn is still
+  // shown, so that holding a key down shows pages go by.
+  let running = false, run = null
+  function render() {
+    if (!running) run = renderWanted()
+    return run
+  }
+  async function renderWanted() {
+    running = true
+    clearTimeout(idleTimer)
+    try {
+      while (!closed && shownKey !== keyOf(wanted)) {
+        const target = wanted
+        if (job?.key !== keyOf(target)) {
+          if (job) { await dropJob(); continue }
+          job = draw(target)
+        }
+        const j = job
+        // (no await for a prepared page: it is shown at once)
+        if (!j.done) {
+          try { await j.finished } catch (e) {
+            if (closed) return
+            if (wanted !== target) continue
+            wanted = current
+            throw e
+          }
+          if (closed) return
+        }
+        reveal(j)
       }
-      // the page area changed meanwhile (window resized): fit it again
-      if (size !== containerSize()) render().catch(() => {})
+    } finally {
+      running = false
+      if (!closed) idleTimer = setTimeout(whenIdle, 250)
     }
   }
+  const redraw = () => render().catch(e => console.error('everyread: could not draw the PDF page', e))
+  const show = n => { wanted = clampPage(n, total); return redraw() }
 
-  // prefetch the next page in the background so turns feel instant
-  const prefetch = () => {
-    requestIdleCallback?.(() => {
-      const back = 1 - front
-      if (!canvases[back].width) renderPageInto(canvases[back], Math.min(current + 1, total), scaleDelta)
-        .catch(() => {})
+  // after the crossfade: free the old page, and prepare the next one so that
+  // the turn to it is instant (not when zoomed in: canvases get too big)
+  let idleTimer = 0
+  function whenIdle() {
+    for (const c of [fading, spare]) {
+      if (c === job?.canvas) continue
+      c.width = c.height = 0
+      c.style.width = c.style.height = '0'
+    }
+    const idle = window.requestIdleCallback ?? (f => setTimeout(f))
+    idle(() => {
+      const next = clampPage(current + direction, total)
+      if (closed || running || job || next === current || scaleDelta > 1) return
+      job = draw(next)
     }, { timeout: 800 })
   }
 
-  // (never queue behind a render in progress: that would undo its page turn)
-  const ro = new ResizeObserver(() => { if (!rendering) render().catch(() => {}) })
+  const ro = new ResizeObserver(redraw)
   ro.observe(container)
 
   // ---- taps (canvas is in the main document) + pinch zoom ----
@@ -237,7 +292,7 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
       const [a, b] = [...pointers.values()]
       const dist = Math.hypot(a.x - b.x, a.y - b.y)
       const live = clampScale(pinchStart.scale * dist / pinchStart.dist)
-      canvases[front].style.transform = `scale(${live / scaleDelta})`
+      front.style.transform = `scale(${live / scaleDelta})`
     }
   })
   scroll.addEventListener('pointerup', e => {
@@ -245,12 +300,12 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
     if (pinchStart) {
       if (pointers.size < 2) {
         // finish the pinch: adopt the live scale shown during the gesture
-        const m = /scale\(([\d.]+)\)/.exec(canvases[front].style.transform)
+        const m = /scale\(([\d.]+)\)/.exec(front.style.transform)
         const liveRatio = m ? parseFloat(m[1]) : 1
-        canvases[front].style.transform = ''
+        front.style.transform = ''
         scaleDelta = clampScale(scaleDelta * liveRatio)
         pinchStart = null
-        render().catch(() => {})
+        redraw()
       }
       return
     }
@@ -267,7 +322,7 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
   scroll.addEventListener('pointercancel', e => {
     pointers.delete(e.pointerId)
     if (pinchStart && pointers.size < 2) {
-      canvases[front].style.transform = ''
+      front.style.transform = ''
       pinchStart = null
     }
   })
@@ -295,10 +350,10 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
   }, { passive: false })
 
   const turn = dir => {
-    const target = clampPage(current + dir, total)
-    if (target === current) return
-    render(target).catch(() => {})
-    prefetch()
+    const target = clampPage(wanted + dir, total)
+    if (target === wanted) return
+    direction = dir
+    show(target)
   }
 
   // ---- outline (TOC) ----
@@ -325,12 +380,11 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
 
   // jump to a match's page and highlight it on the rendered canvas
   async function selectMatchImpl(m) {
-    if (m?.page != null && m.page !== current) await render(m.page).catch(() => {})
+    if (m?.page != null) await show(m.page)
     await showMatch(m)
   }
 
   await render()
-  prefetch()
 
   return {
     engineKind: 'pdf',
@@ -343,15 +397,15 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
     selectMatch: selectMatchImpl,
     prev: () => turn(-1),
     next: () => turn(1),
-    setPage: n => render(clampPage(n, total)).catch(() => {}),
-    goTo: n => render(clampPage(n | 0 || 1, total)).catch(() => {}),
+    setPage: show,
+    goTo: show,
     getPages: () => ({ page: current, total }),
-    goToPage: n => render(clampPage(n, total)).catch(() => {}),
-    goToFraction: f => render(clampPage(Math.round(f * total) + 1, total)).catch(() => {}),
+    goToPage: show,
+    goToFraction: f => show(Math.round(f * total) + 1),
     getLocation: () => ({ page: current, fraction: fractionNow() }),
     setTheme: t => { scroll.style.background = t.bg }, // page canvas stays paper-white
-    adjustFont: delta => { scaleDelta = clampScale(scaleDelta * (delta > 0 ? 1.2 : 1 / 1.2)); render().catch(() => {}) },
+    adjustFont: delta => { scaleDelta = clampScale(scaleDelta * (delta > 0 ? 1.2 : 1 / 1.2)); redraw() },
     fontScale: () => scaleDelta,
-    destroy: () => { ro.disconnect(); doc.destroy(); scroll.remove() },
+    destroy: () => { closed = true; clearTimeout(idleTimer); dropJob(); ro.disconnect(); doc.destroy(); scroll.remove() },
   }
 }
