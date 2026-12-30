@@ -46,6 +46,7 @@ export default {
     remove_bookmark: 'Remove bookmark',
     read_aloud: 'Read aloud', stop_reading: 'Stop reading aloud',
     no_tts: 'This browser cannot read aloud (no speech synthesis).',
+    no_voice: lang => `This browser has no ${lang} voice, so it can’t read this book aloud. Add one in the device’s speech settings, or try another browser.`,
     close: 'Close',
     page_of: (n, total) => `p. ${n} / ${total}`,
     page_n: n => `Page ${n}`,

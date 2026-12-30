@@ -18,7 +18,7 @@ const LAYOUT_VERSION = 2 // raise when saved page counts become wrong or change 
  * Returns an engine handle:
  *   { metadata, getTOC, prev, next, goLeft, goRight, isRTL, goTo, goToFraction, getPages, goToPage, getTOCPage, setTheme, adjustFont, setTypography,
  *     search, selectMatch, clearSearch, addAnnotation, deleteAnnotation,
- *     getLocation, initTTS, getTTS, destroy, engineKind: 'foliate' }
+ *     getLocation, initTTS, getTTS, speakFromPage, getSpokenLanguage, nextSection, destroy, engineKind: 'foliate' }
  * Callbacks: onRelocate, onCenterTap, onKeydown (keys pressed in the book),
  *    onSelection (text selected / cleared),
  *   onAnnotationClick (existing highlight tapped), onOverlayReady (section
@@ -570,8 +570,23 @@ export async function createFoliateReader({
       if (lastRelocate) { updateCounts(); report() }
     },
     // ---- TTS (reflowable formats only) ----
-    initTTS: () => view.initTTS(),
+    initTTS: () => view.initTTS('sentence'),
     getTTS: () => view.tts ?? null,
+    // SSML from the page in view on (or from where it was paused on this page)
+    speakFromPage: () => {
+      const { tts } = view, page = view.lastLocation?.range
+      return page?.startContainer.ownerDocument === tts?.doc ? tts?.from(page) : tts?.start()
+    },
+    // The language to read this chapter in. Hebrew books often declare English,
+    // or nothing; their letters tell. null when unknown.
+    getSpokenLanguage: () => {
+      const declared = view.language?.canonical ?? null
+      if (/^(he|iw|yi)\b/i.test(declared ?? '')) return declared
+      const text = view.tts?.doc.body?.textContent ?? ''
+      const count = letters => text.match(letters)?.length ?? 0
+      return count(/[\u05d0-\u05ea]/g) > count(/[a-z]/gi) ? 'he' : declared
+    },
+    nextSection: () => whenFree(() => view.renderer.nextSection()),
     setTheme: t => { currentTheme = t; applyStyles() },
     adjustFont: delta => {
       currentFontScale = Math.min(2.5, Math.max(0.6, currentFontScale + delta))

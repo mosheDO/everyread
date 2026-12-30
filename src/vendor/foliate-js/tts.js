@@ -21,8 +21,15 @@ const getAlphabet = el => {
     return x ? x : el.parentElement ? getAlphabet(el.parentElement) : null
 }
 
-const getSegmenter = (lang = 'en', granularity = 'word') => {
-    const segmenter = new Intl.Segmenter(lang, { granularity })
+// EVERYREAD PATCH: books may name no language, or one that is no valid tag
+// ("en_US"); Intl.Segmenter throws for both
+const createSegmenter = (lang, options) => {
+    try { return new Intl.Segmenter(lang || 'en', options) }
+    catch { return new Intl.Segmenter('en', options) }
+}
+
+const getSegmenter = (lang, granularity = 'word') => {
+    const segmenter = createSegmenter(lang, { granularity })
     const granularityIsWord = granularity === 'word'
     return function* (strs, makeRange) {
         const str = strs.join('').replace(/\r\n/g, '  ').replace(/\r/g, ' ').replace(/\n/g, ' ')
@@ -113,7 +120,12 @@ const fragmentToSSML = (fragment, inherited) => {
         }
         return el
     }
-    convert(fragment.firstChild, ssml.documentElement, inherited.alphabet)
+    // EVERYREAD PATCH: all of the block, not only its first node
+    const root = ssml.documentElement
+    for (const child of fragment.childNodes) {
+        const el = convert(child, root, inherited.alphabet)
+        if (el && el !== root) root.append(el)
+    }
     return ssml
 }
 
@@ -140,6 +152,28 @@ const getFragmentWithMarks = (range, textWalker, granularity) => {
 }
 
 const rangeIsEmpty = range => !range.toString().trim()
+
+// EVERYREAD PATCH: the part of `range` that lies after the start of `page`
+const clipStart = (range, page) => {
+    const clipped = range.cloneRange()
+    if (page.compareBoundaryPoints(Range.START_TO_START, range) > 0)
+        clipped.setStart(page.startContainer, page.startOffset)
+    return clipped
+}
+
+// EVERYREAD PATCH: where the first letter of a (not empty) range is. Blocks
+// often begin with line breaks, which may lie "before" the page.
+const getTextStart = range => {
+    const { startContainer, startOffset, commonAncestorContainer } = range
+    const walker = range.startContainer.ownerDocument
+        .createTreeWalker(commonAncestorContainer, NodeFilter.SHOW_TEXT)
+    walker.currentNode = startContainer
+    for (let node = startContainer, from = startOffset; node; node = walker.nextNode(), from = 0) {
+        const offset = node.nodeType === 3 ? node.data.slice(from).search(/\S/) : -1
+        if (offset > -1) return [node, from + offset]
+    }
+    return [startContainer, startOffset]
+}
 
 function* getBlocks(doc) {
     let last
@@ -227,15 +261,19 @@ export class TTS {
     #list
     #ranges
     #lastMark
+    #doc
+    #load
     #serializer = new XMLSerializer()
     constructor(doc, textWalker, highlight, granularity) {
         this.doc = doc
         this.highlight = highlight
-        this.#list = new ListIterator(getBlocks(doc), range => {
+        this.#load = range => {
             const { entries, ssml } = getFragmentWithMarks(range, textWalker, granularity)
             this.#ranges = new Map(entries)
+            this.#doc = ssml
             return [ssml, range]
-        })
+        }
+        this.#list = new ListIterator(getBlocks(doc), this.#load)
     }
     #getMarkElement(doc, mark) {
         if (!mark) return null
@@ -246,12 +284,9 @@ export class TTS {
         if (!getNode) return this.#serializer.serializeToString(doc)
         const ssml = document.implementation.createDocument(NS.SSML, 'speak')
         ssml.documentElement.replaceWith(ssml.importNode(doc.documentElement, true))
-        let node = getNode(ssml)?.previousSibling
-        while (node) {
-            const next = node.previousSibling ?? node.parentNode?.previousSibling
-            node.parentNode.removeChild(node)
-            node = next
-        }
+        // EVERYREAD PATCH: also when the mark comes first in its element
+        for (let node = getNode(ssml); node && node !== ssml.documentElement; node = node.parentNode)
+            while (node.previousSibling) node.previousSibling.remove()
         return this.#serializer.serializeToString(ssml)
     }
     start() {
@@ -261,9 +296,9 @@ export class TTS {
         return this.#speak(doc, ssml => this.#getMarkElement(ssml, this.#lastMark))
     }
     resume() {
-        const [doc] = this.#list.current() ?? []
-        if (!doc) return this.next()
-        return this.#speak(doc, ssml => this.#getMarkElement(ssml, this.#lastMark))
+        // EVERYREAD PATCH: the block as it was loaded; from() may have cut it
+        if (!this.#doc) return this.next()
+        return this.#speak(this.#doc, ssml => this.#getMarkElement(ssml, this.#lastMark))
     }
     prev(paused) {
         this.#lastMark = null
@@ -277,17 +312,33 @@ export class TTS {
         if (paused && range) this.highlight(range.cloneRange())
         return this.#speak(doc)
     }
-    from(range) {
+    // EVERYREAD PATCH: rewritten. Speaks from the page in view (its range):
+    // the sentence spoken last if it begins there, else the first one that does,
+    // else (one sentence fills the page) from the page's first word. Upstream
+    // threw when no block matched, and could begin on an earlier page.
+    from(page) {
+        const last = this.#lastMark && this.#ranges.get(this.#lastMark)
+        if (last && page.comparePoint(...getTextStart(last)) === 0) return this.resume()
         this.#lastMark = null
-        const [doc] = this.#list.find(range_ =>
-            range.compareBoundaryPoints(Range.END_TO_START, range_) <= 0)
-        let mark
-        for (const [name, range_] of this.#ranges.entries())
-            if (range.compareBoundaryPoints(Range.START_TO_START, range_) <= 0) {
-                mark = name
-                break
+        const speakFrom = (doc, mark) => this.#speak(doc, ssml => this.#getMarkElement(ssml, mark))
+        const pageIsEmpty = rangeIsEmpty(page)
+        const isFirst = block => page.compareBoundaryPoints(Range.END_TO_START, block) < 0
+            && !rangeIsEmpty(clipStart(block, page))
+        let item = this.#list.find(isFirst)
+        if (!item) return
+        const [, firstBlock] = item
+        search: for (; item; item = this.#list.next())
+            for (const [mark, range] of this.#ranges) {
+                if (rangeIsEmpty(range)) continue
+                const position = page.comparePoint(...getTextStart(range))
+                if (position < 0) continue
+                if (position === 0 || pageIsEmpty) return speakFrom(item[0], mark)
+                break search
             }
-        return this.#speak(doc, ssml => this.#getMarkElement(ssml, mark))
+        if (pageIsEmpty) return
+        this.#list.find(block => block === firstBlock) // next() goes on after it
+        const [doc] = this.#load(clipStart(firstBlock, page))
+        return speakFrom(doc)
     }
     setMark(mark) {
         const range = this.#ranges.get(mark)

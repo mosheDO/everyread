@@ -93,7 +93,10 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   (CFI for EPUB, page number for PDF, position for TXT); jump back from the
   Marks tab.
 - **Read aloud** (EPUB/MOBI/FB2): ▶︎ in the toolbar reads the book via the Web
-  Speech API, highlights each sentence, follows page/section turns.
+  Speech API, from the first sentence that begins on the current page and in
+  the book's language (Hebrew is recognised by its letters, as many books are
+  labelled wrongly; without a matching voice it says so). Highlights each sentence, follows page/section turns;
+  after a pause it repeats the interrupted sentence.
 - **Relaunch where you left off**: reading positions are saved by exact text
   anchor (CFI), flushed the instant the app is hidden (no lost last page turn),
   and restored to the same spot on any device. On Android, the **back button**
@@ -203,7 +206,7 @@ The suite uses a fake Google. To check sync against the **real** Drive, run
 `http://localhost:5173/everyread/tests/drive_live.html` and sign in: it tries
 every operation in a temporary “Everyread test” folder.
 
-End-to-end browser suite — **532 checks, twenty-eight journeys**:
+End-to-end browser suite — **568 checks, twenty-nine journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -281,6 +284,9 @@ End-to-end browser suite — **532 checks, twenty-eight journeys**:
 - *scripts*: books with code in their pages (inline scripts, event handlers,
   nested frames; reflowable and fixed-layout) open and turn pages, and none of
   that code runs, neither when the book is added nor when it is read
+- *aloud* (stubbed speech): read aloud starts at the page in view, pauses and
+  resumes, speaks whole sentences in the book's language (English, Hebrew, none
+  or a wrong one given), says when there is no voice for it, follows into the next chapter and stops at the end of the book
 - *errors*: damaged books lead back to the library with a message, also at
   launch; unsupported files and failed saves are named and don't stop the other
   files, in imports, shares and Drive restores
