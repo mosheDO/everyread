@@ -582,7 +582,7 @@ export async function createFoliateReader({
     getSpokenLanguage: () => {
       const declared = view.language?.canonical ?? null
       if (/^(he|iw|yi)\b/i.test(declared ?? '')) return declared
-      const text = view.tts?.doc.body?.textContent ?? ''
+      const text = view.renderer?.getContents?.()[0]?.doc?.body?.textContent ?? ''
       const count = letters => text.match(letters)?.length ?? 0
       return count(/[\u05d0-\u05ea]/g) > count(/[a-z]/gi) ? 'he' : declared
     },

@@ -257,6 +257,16 @@ export const setFinished = (bookId, on) => saveState(bookId, prev => ({
   finishedAt: Date.now(), updatedAt: prev.updatedAt ?? 0,
 }))
 
+/** Correct how read aloud says a word; null takes the correction out. This isn't
+ *  reading either. Returns all of the book's corrections. */
+export async function setSayAs(bookId, word, spoken) {
+  await saveState(bookId, prev => {
+    const { [word]: _, ...rest } = prev.sayAs ?? {}
+    return { sayAs: spoken ? { ...rest, [word]: spoken } : rest, updatedAt: prev.updatedAt ?? 0 }
+  })
+  return (await getState(bookId))?.sayAs ?? {}
+}
+
 /** Save where the reader is. Leaving the end of a book that was unmarked there
  *  lets the position decide again, so reading to the end counts anew. */
 export const savePosition = (bookId, patch) => saveState(bookId, prev =>
