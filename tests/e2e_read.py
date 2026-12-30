@@ -251,7 +251,7 @@ def desktop(p):
                 r.onsuccess = () => { db.close(); res(r.result) }
             }
         })
-        const today = new Date().toISOString().slice(0, 10)
+        const today = new Date().toLocaleDateString('sv') // local, YYYY-MM-DD
         return { today: (rec.find(x => x.day === today) || {}).seconds ?? 0,
                  days: rec.length }
     }""")
@@ -3174,6 +3174,86 @@ def awake(p):
     print(f'AWAKE: {len(PASS) - pass_before} checks passed')
 
 
+STATS = """
+seed => new Promise((resolve, reject) => {
+  const open = indexedDB.open('everyread')
+  open.onsuccess = () => {
+    const t = open.result.transaction('stats', 'readwrite'), s = t.objectStore('stats')
+    for (const day of seed) s.put({ day, seconds: 600 })
+    let out
+    s.getAll().onsuccess = e => { out = Object.fromEntries(e.target.result.map(r => [r.day, r.seconds])) }
+    t.oncomplete = () => { open.result.close(); resolve(out) }
+    t.onerror = () => reject(t.error)
+  }
+})"""
+
+def days(p):
+    """Reading counts for the reader's own day, not the UTC one."""
+    print('\n[days] reading days and streaks')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+
+    def at(zone, now, seed=()):
+        """The library at a given time, with a book and earlier reading days."""
+        ctx = browser.new_context(locale='en-US', timezone_id=zone)
+        ctx.add_init_script("localStorage.setItem('everyread-guide-seen', '1')")
+        page = ctx.new_page()
+        page.set_default_timeout(20000)
+        page.clock.install(time=now)
+        page.goto(BASE, wait_until='networkidle')
+        page.set_input_files('#file-input', EPUB)
+        page.wait_for_selector('.book-card')
+        if seed:
+            page.evaluate(STATS, list(seed))
+            page.reload(wait_until='networkidle')
+            page.wait_for_selector('.book-card')
+        return page
+
+    stored = lambda page: page.evaluate(STATS, [])
+    row = lambda page: page.locator('#stats-streak').text_content()
+
+    def read(page):
+        """Read for a little longer than the 15 seconds between two counts."""
+        if not page.locator('#reader-view[data-ready]').is_visible():
+            page.locator('.book-card').first.click()
+            page.wait_for_selector('#reader-view[data-ready]')
+        page.clock.fast_forward(16000)
+        page.wait_for_timeout(300)
+        page.clock.fast_forward(16000) # shows what the first one stored
+        page.wait_for_timeout(300)
+
+    page = at('Asia/Jerusalem', '2026-01-15T00:30:00+02:00')
+    read(page)
+    ok('Israel, 00:30: counts for the new day', list(stored(page)) == ['2026-01-15'], str(stored(page)))
+    ok('and is shown as today', 'today' in row(page) and '1-day streak' in row(page), row(page))
+    page.context.close()
+
+    page = at('Asia/Jerusalem', '2026-01-14T23:50:00+02:00')
+    read(page)
+    page.clock.fast_forward('40:00')
+    read(page)
+    ok('reading on both sides of midnight is two days',
+       list(stored(page)) == ['2026-01-14', '2026-01-15'], str(stored(page)))
+    ok('and a 2-day streak', '2-day streak' in row(page), row(page))
+    page.context.close()
+
+    page = at('America/New_York', '2026-01-14T21:00:00-05:00')
+    read(page)
+    ok('New York, 21:00: still the same day', list(stored(page)) == ['2026-01-14'], str(stored(page)))
+    ok('and is shown as today there', 'today' in row(page) and '1-day streak' in row(page), row(page))
+    page.context.close()
+
+    for name, now, seed in (
+            ('spring', '2026-03-28T00:30:00+03:00', [f'2026-03-{d}' for d in (24, 25, 26, 27)]),
+            ('autumn', '2026-10-26T00:30:00+02:00', [f'2026-10-{d}' for d in (22, 23, 24, 25)])):
+        page = at('Asia/Jerusalem', now, seed)
+        ok(f'{name} clock change: the streak waits for today', row(page) == '4-day streak', row(page))
+        read(page)
+        ok(f'{name} clock change: and goes on', 'today' in row(page) and '5-day streak' in row(page), row(page))
+        page.context.close()
+    browser.close()
+    print(f'DAYS: {len(PASS) - pass_before} checks passed')
+
+
 # ---------------------------------------------------------------- run 15: reading help
 # the browser's built-in translator, stubbed: "XX:" + the text
 STUB_TRANSLATOR = """(() => {
@@ -4574,7 +4654,7 @@ def run_parallel(names, jobs):
 def main():
     global pass_before
     journeys = [desktop, mobile, upgrade, duplicates, sync, devices, autosync, furthest, signin, intake, resume,
-                language, settings, storage, turning, typography, pages, goto, contents, back, awake, finished, export,
+                language, settings, storage, turning, typography, pages, goto, contents, back, awake, days, finished, export,
                 help_pages, help_limits, visits, scripts, aloud, errors]
     wanted = ARGS.journeys
     unknown = set(wanted) - {j.__name__ for j in journeys}
