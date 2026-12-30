@@ -3944,6 +3944,8 @@ def scripts(p):
     page.set_default_timeout(15000)
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(BASE)
+    page.evaluate("() => localStorage.setItem('everyread-auto-resume', '0')") # stay in the library
     RAN = '() => window.ranInBook ?? []'
     for kind, fixed in (('reflowable', False), ('fixed-layout', True)):
         page.goto(BASE, wait_until='networkidle')
@@ -3968,6 +3970,165 @@ def scripts(p):
     ok('no page errors', errors == [], str(errors[:1]))
     browser.close()
     print(f'SCRIPTS: {len(PASS) - pass_before} checks passed')
+
+
+# ---------------------------------------------------------------- errors
+def errors(p):
+    """Files that can't be opened or added: the reader is told, and the rest goes on."""
+    print('\n[errors] damaged books and failed imports')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    ctx = browser.new_context(viewport={'width': 390, 'height': 844}, locale='en-US')
+    page = ctx.new_page()
+    page.set_default_timeout(15000)
+    page_errors = []
+    page.on('pageerror', lambda e: page_errors.append(str(e)))
+    page.goto(BASE, wait_until='networkidle')
+    empty = page.locator('#empty-msg').inner_text()
+    ok('the empty library is honest about sync', 'Drive sync' in empty and 'never uploaded' not in empty, empty)
+
+    def add(*files):
+        page.set_input_files('#file-input', [
+            f if isinstance(f, str) else {'name': f[0], 'mimeType': '', 'buffer': f[1]} for f in files])
+    def card(title): return page.locator('.book-card', has_text=title)
+    def notice(*texts):
+        """Wait for a notice with all of these texts; returns it."""
+        page.wait_for_function("""texts => {
+            const el = document.getElementById('dup-toast')
+            return !el.hidden && texts.every(t => el.textContent.includes(t))
+        }""", arg=list(texts))
+        return page.locator('#dup-toast').inner_text()
+    def clear(): page.evaluate("() => { document.getElementById('dup-toast').hidden = true }")
+    def in_library(): return page.locator('#library-view').is_visible() and not visible(page, '#reader-view')
+
+    # -- damaged books --
+    for name, data in (('broken.epub', b'not a zip'), ('torn.pdf', b'%PDF-1.7 torn')):
+        title = name.split('.')[0]
+        add((name, data))
+        card(title).wait_for()
+        card(title).locator('.cover-wrap').click()
+        said = notice(title, 'be opened')
+        ok(f'{name}: the reader is told', True, said)
+        ok(f'{name}: and is back in the library', in_library())
+        page.screenshot(path=f'{SHOTS}/errors-{title}.png')
+        clear()
+    add(EPUB)
+    card('Everyread Test Book').locator('.cover-wrap').click()
+    page.wait_for_selector('#reader-view[data-ready="1"]')
+    ok('a good book opens after that', 'Chapter 1' in page.evaluate(READER_TEXT))
+    if visible(page, '#page-guide'): page.click('#guide-close')
+    show_bars(page)
+    page.click('#back-btn')
+    page.wait_for_selector('#library-view:not([hidden])')
+
+    # the app opens the last book by itself at launch: here a damaged one
+    page.evaluate("""() => new Promise((done, fail) => {
+        const open = indexedDB.open('everyread')
+        open.onsuccess = () => {
+            const t = open.result.transaction(['books', 'state'], 'readwrite')
+            const all = t.objectStore('books').getAll()
+            all.onsuccess = () => t.objectStore('state').put({ fraction: .5, updatedAt: Date.now() + 1000,
+                bookId: all.result.find(b => b.title === 'broken').id })
+            t.oncomplete = () => { open.result.close(); done() }
+            t.onerror = () => fail(t.error)
+        }
+    })""")
+    page.reload()
+    notice('broken', 'be opened')
+    ok('a damaged book at launch leads to the library', in_library())
+    page.evaluate("() => localStorage.setItem('everyread-auto-resume', '0')")
+    clear()
+
+    # -- imports --
+    before = page.locator('.book-card').count()
+    add(('letter.docx', b'x'))
+    ok('an unsupported file is named', True, notice('letter.docx', 'EPUB'))
+    ok('and not added', page.locator('.book-card').count() == before)
+    clear()
+
+    # saving fails for every book whose title says so
+    page.evaluate("""() => {
+        const put = IDBObjectStore.prototype.put
+        IDBObjectStore.prototype.put = function (value, ...rest) {
+            if (this.name === 'books' && value.title.startsWith('fails')) throw new Error('stub: not saved')
+            if (this.name === 'books' && value.title.startsWith('full')) throw new DOMException('stub', 'QuotaExceededError')
+            return put.call(this, value, ...rest)
+        }
+        const read = Blob.prototype.arrayBuffer
+        Blob.prototype.arrayBuffer = function () {
+            return this.name === 'gone.txt' ? Promise.reject(new DOMException('stub', 'NotFoundError')) : read.call(this)
+        }
+    }""")
+    add(('gone.txt', b'gone'), ('zero.txt', b'zero'))
+    said = notice('gone')
+    card('zero').wait_for()
+    ok('a file that cannot be read does not stop the others', card('gone').count() == 0, said)
+    clear()
+    add(('one.txt', b'one'), ('fails.txt', b'fails'), ('two.txt', b'two'))
+    said = notice('fails')
+    card('two').wait_for()
+    ok('one failing book does not stop the others', card('one').count() == 1 and card('fails').count() == 0, said)
+    ok('that is not called a full storage', 'storage' not in said, said)
+    clear()
+    add(('three.txt', b'three'), ('full.txt', b'full'), ('four.txt', b'four'))
+    said = notice('full', 'storage')
+    card('four').wait_for()
+    ok('full storage is reported, and the rest added', card('three').count() == 1, said)
+    clear()
+    add(('five.txt', b'five'), ('one-again.txt', b'one'), ('a.docx', b'a'), ('b.docx', b'b'), ('fails2.txt', b'f2'))
+    said = notice('one-again.txt', '2 files', 'fails2')
+    ok('one notice tells everything', True, said.replace('\n', ' / '))
+    box = page.locator('#dup-toast').bounding_box()
+    ok('and fits a phone', box['x'] >= 0 and box['x'] + box['width'] <= 390 and box['y'] >= 0, str(box))
+    page.screenshot(path=f'{SHOTS}/errors-en.png')
+
+    # -- shared files: only what was really added counts --
+    page.evaluate("""async () => {
+        const cache = await caches.open('everyread-share')
+        const files = [['new.txt', 'new'], ['known.txt', 'one'], ['sheet.xlsx', 'x']]
+        await cache.put('shared-meta', new Response(JSON.stringify(files.map(([name]) => ({ name, type: '' })))))
+        for (const [i, [, text]] of files.entries()) await cache.put('shared-' + i, new Response(text))
+        await cache.put('shared-count', new Response('3'))
+    }""")
+    page.reload()
+    said = notice('Received 1 shared book', 'known.txt', 'sheet.xlsx')
+    ok('the share notice counts what was added, and says why not the rest', True, said.replace('\n', ' / '))
+    set_language(page, 'he')
+    clear()
+    add(('letter.docx', b'x'), ('one-again.txt', b'one'))
+    notice('letter.docx', 'one-again.txt')
+    page.screenshot(path=f'{SHOTS}/errors-he.png')
+
+    # -- a Drive restore that can't save one of the books --
+    fake = FakeDrive()
+    a, b = _drive_device(browser, fake), _drive_device(browser, fake)
+    a.set_input_files('#file-input', [EPUB, PDF])
+    a.wait_for_function("() => document.querySelectorAll('.book-card').length === 2")
+    _sync_do(a, '#sync-backup', 'Backed up 2 books')
+    b.evaluate("""() => {
+        const put = IDBObjectStore.prototype.put
+        IDBObjectStore.prototype.put = function (value, ...rest) {
+            if (this.name === 'books' && value.format === 'pdf') throw new DOMException('stub', 'QuotaExceededError')
+            return put.call(this, value, ...rest)
+        }
+    }""")
+    b.click('#sync-btn')
+    b.click('#sync-signin')
+    b.wait_for_selector('#sync-signed-in:not([hidden])')
+    b.click('#sync-restore')
+    b.wait_for_function("() => document.querySelector('#sync-status').textContent.includes('Restored 1 book')")
+    said = b.locator('#dup-toast').inner_text()
+    on_top = b.evaluate("""() => {
+        const el = document.getElementById('dup-toast'), r = el.getBoundingClientRect()
+        el.style.pointerEvents = 'auto'
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+        el.style.pointerEvents = ''
+        return el.contains(hit)
+    }""")
+    ok('a restore counts what was added and reports the rest', 'storage is full' in said, said)
+    ok('in front of the sync window', on_top)
+    ok('no page errors', page_errors == [], str(page_errors[:1]))
+    browser.close()
+    print(f'ERRORS: {len(PASS) - pass_before} checks passed')
 
 
 # measures how quick page turns are: other browsers on the same cores would disturb it
@@ -4011,7 +4172,7 @@ def main():
     global pass_before
     journeys = [desktop, mobile, upgrade, duplicates, sync, devices, autosync, furthest, signin, intake, resume,
                 language, settings, storage, turning, typography, pages, goto, back, awake, finished, export,
-                help_pages, help_limits, visits, scripts]
+                help_pages, help_limits, visits, scripts, errors]
     wanted = ARGS.journeys
     unknown = set(wanted) - {j.__name__ for j in journeys}
     if unknown:

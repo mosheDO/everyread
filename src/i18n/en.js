@@ -11,7 +11,7 @@ export default {
     // library
     add_books: 'Add books',
     drop_hint: 'Drop books to add them to your library',
-    empty_library_html: 'Your library is empty.<br />Add EPUB, MOBI, PDF, FB2, CBZ or TXT files — they stay <b>on this device</b>, work offline, and are never uploaded anywhere.',
+    empty_library_html: 'Your library is empty.<br />Add EPUB, MOBI, PDF, FB2, CBZ or TXT files — they stay <b>on this device</b> and work offline. Only if you turn on Drive sync are they also copied, to your own Google Drive.',
     no_match: 'No books match your search.',
     search_books: 'Search your books…',
     sort_by: 'Sort by',
@@ -20,6 +20,7 @@ export default {
     finished_n: n => `Finished (${n})`,
     mark_finished: 'Mark as finished', mark_unfinished: 'Mark as not finished',
     file_missing: 'This book’s file can’t be read. Remove the book and add it again.',
+    open_failed: title => `“${title}” can’t be opened. The file may be damaged.`,
     book_file: 'Book file',
     share_or_download: 'Share or download',
     file_explain: 'The original book file, without your highlights and reading position.',
@@ -29,6 +30,11 @@ export default {
     confirm_remove_book: 'Remove this book from your library?',
     skipped_dup: name => `Skipped duplicate — already in your library: ${name}`,
     skipped_dups: n => `Skipped ${n} duplicates — already in your library`,
+    unsupported_file: name => `“${name}” wasn’t added: Everyread opens EPUB, MOBI, AZW3, FB2, CBZ, PDF, TXT and MD files.`,
+    unsupported_files: n => `${n} files weren’t added: Everyread opens EPUB, MOBI, AZW3, FB2, CBZ, PDF, TXT and MD files.`,
+    add_failed: name => `“${name}” couldn’t be added.`,
+    add_failed_n: n => `${n} books couldn’t be added.`,
+    storage_full: 'The storage is full. Remove some books or free up space on the device, then try again.',
     received_books: n => `Received ${n} shared book${n === 1 ? '' : 's'}`,
     imported_books: n => `Imported ${n} opened book${n === 1 ? '' : 's'}`,
 

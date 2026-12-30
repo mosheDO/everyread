@@ -1,7 +1,8 @@
 // Everyread — local database (IndexedDB), zero dependencies. Book files live
 // in OPFS (filestore.js) where available; the `files` store then only points
 // to them: { id, opfs: true, name, type, size }. Otherwise: { id, blob }.
-// Books live on-device. Nothing ever leaves it (until optional sync is added).
+// Nothing here goes online by itself; Drive sync (sync.js), when the reader
+// turns it on, copies books and reading state to their own Google Drive.
 
 import * as filestore from './filestore.js'
 import { textOf, authorText } from './names.js'

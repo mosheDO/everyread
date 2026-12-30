@@ -235,7 +235,7 @@ async function restore(snap, bookFiles, { onProgress, isOpen, onOpenBook, again 
   }
   // import through the normal pipeline: metadata + covers extracted,
   // content-hash dedupe prevents duplicates on this device
-  if (files.length) await importFiles(files, { silent: true })
+  const added = files.length ? (await importFiles(files, { silent: true })).added.length : 0
 
   // map content hashes -> fresh local ids, then apply remote state
   const bySha = new Map(
@@ -284,5 +284,5 @@ async function restore(snap, bookFiles, { onProgress, isOpen, onOpenBook, again 
     await saveSyncedMarks(id, synced)
   }
   localStorage.setItem('everyread-last-sync', String(Date.now()))
-  return files.length
+  return added
 }

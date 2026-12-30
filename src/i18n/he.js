@@ -10,7 +10,7 @@ export default {
     // library
     add_books: 'הוספת ספרים',
     drop_hint: 'שחררו כאן ספרים כדי להוסיף אותם לספרייה',
-    empty_library_html: 'הספרייה שלכם ריקה.<br />הוסיפו קובצי EPUB, MOBI, PDF, FB2, CBZ או TXT — הם נשמרים <b>על המכשיר הזה</b>, זמינים ללא אינטרנט ולעולם אינם מועלים לשום מקום.',
+    empty_library_html: 'הספרייה שלכם ריקה.<br />הוסיפו קובצי EPUB, MOBI, PDF, FB2, CBZ או TXT — הם נשמרים <b>על המכשיר הזה</b> וזמינים ללא אינטרנט. רק אם תפעילו סנכרון Drive הם יועתקו גם ל־Google Drive האישי שלכם.',
     no_match: 'אין ספרים שתואמים לחיפוש.',
     search_books: 'חיפוש בספרייה…',
     sort_by: 'מיון לפי',
@@ -19,6 +19,7 @@ export default {
     finished_n: n => `ספרים שסיימתי (${n})`,
     mark_finished: 'סימון כספר שסיימתי', mark_unfinished: 'ביטול הסימון כספר שסיימתי',
     file_missing: 'לא ניתן לקרוא את קובץ הספר. הסירו את הספר והוסיפו אותו מחדש.',
+    open_failed: title => `לא ניתן לפתוח את "${title}". ייתכן שהקובץ פגום.`,
     book_file: 'קובץ הספר',
     share_or_download: 'שיתוף או הורדה',
     file_explain: 'קובץ הספר המקורי, ללא ההדגשות ומיקום הקריאה שלכם.',
@@ -28,6 +29,11 @@ export default {
     confirm_remove_book: 'להסיר את הספר הזה מהספרייה?',
     skipped_dup: name => `הקובץ כבר בספרייה ולא נוסף שוב: ${name}`,
     skipped_dups: n => `${n} קבצים כבר בספרייה ולא נוספו שוב`,
+    unsupported_file: name => `הקובץ "${name}" לא נוסף: אפשר לפתוח קובצי EPUB, MOBI, AZW3, FB2, CBZ, PDF, TXT ו־MD.`,
+    unsupported_files: n => `${n} קבצים לא נוספו: אפשר לפתוח קובצי EPUB, MOBI, AZW3, FB2, CBZ, PDF, TXT ו־MD.`,
+    add_failed: name => `לא ניתן היה להוסיף את "${name}".`,
+    add_failed_n: n => `לא ניתן היה להוסיף ${n} ספרים.`,
+    storage_full: 'שטח האחסון מלא. הסירו ספרים או פנו מקום במכשיר, ונסו שוב.',
     received_books: n => n === 1 ? 'התקבל ספר אחד בשיתוף' : `התקבלו ${n} ספרים בשיתוף`,
     imported_books: n => n === 1 ? 'נוסף ספר אחד' : `נוספו ${n} ספרים`,
 

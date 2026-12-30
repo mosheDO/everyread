@@ -277,6 +277,20 @@ async function openBook(id) {
   setReadouts(null, state?.fraction)
   slider.value = Math.round((state?.fraction ?? 0) * 1000)
 
+  try {
+    await loadBook({ id, book, file, state, session })
+  } catch (e) {
+    console.error('everyread: could not open the book', e)
+    // left meanwhile, or readable all the same (say, a highlight that failed)
+    if (session !== openSession || engine) return
+    await doCloseBook()
+    showAppToast(tf('open_failed', book.title), 9000)
+  }
+}
+
+/** Second half of openBook(): the engine, and all that hangs on it. Throws when
+ *  the file can't be opened. */
+async function loadBook({ id, book, file, state, session }) {
   const factory = await pickEngine(file, book.format)
   if (session !== openSession) return
 
@@ -326,6 +340,7 @@ async function openBook(id) {
   }
   // tick + report current accumulated seconds (used by closeBook's final flush)
   readingTickFn = () => { tickReading(); return Math.round(readSeconds) }
+  clearInterval(readingInterval) // of a book tapped just before this one
   readingInterval = setInterval(tickReading, 15000)
   refreshReadingTime = updateReadingTimeRow
   updateReadingTimeRow()
@@ -350,6 +365,8 @@ async function openBook(id) {
   bookmarkBtn.hidden = false
   listenBtn.hidden = !reflowable
 
+  const font = await readingFont()
+  if (session !== openSession) return
   const opened = await factory({
     container: readerContainer,
     file,
@@ -359,7 +376,7 @@ async function openBook(id) {
     fraction: state?.fraction ?? 0,
     pageNumberMode: pageNumberMode(),
     fontScale: fontScale(),
-    font: await readingFont(),
+    font,
     lineHeight: lineHeight(),
     onRelocate: onPosition,
     onPage: d => {
@@ -1864,9 +1881,8 @@ async function pickUpSharedFiles() {
         { type: m.type || blob.type }))
     }
     if (files.length) {
-      await importFiles(files)
+      await importFiles(files, { addedText: n => tf('received_books', n) })
       await render()
-      showAppToast(tf('received_books', files.length))
     }
     // always clean up, even on partial failures
     for (let i = 0; i < count; i++) await cache.delete('shared-' + i)
@@ -1887,9 +1903,8 @@ if ('launchQueue' in window) {
       try { files.push(await handle.getFile()) } catch { /* unreadable */ }
     }
     if (files.length) {
-      await importFiles(files)
+      await importFiles(files, { addedText: n => tf('imported_books', n) })
       await render()
-      showAppToast(tf('imported_books', files.length))
     }
   })
 }

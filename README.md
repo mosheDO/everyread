@@ -202,7 +202,7 @@ The suite uses a fake Google. To check sync against the **real** Drive, run
 `http://localhost:5173/everyread/tests/drive_live.html` and sign in: it tries
 every operation in a temporary “Everyread test” folder.
 
-End-to-end browser suite — **512 checks, twenty-six journeys**:
+End-to-end browser suite — **531 checks, twenty-seven journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -276,6 +276,9 @@ End-to-end browser suite — **512 checks, twenty-six journeys**:
 - *scripts*: books with code in their pages (inline scripts, event handlers,
   nested frames; reflowable and fixed-layout) open and turn pages, and none of
   that code runs, neither when the book is added nor when it is read
+- *errors*: damaged books lead back to the library with a message, also at
+  launch; unsupported files and failed saves are named and don't stop the other
+  files, in imports, shares and Drive restores
 
 `node tests/check_i18n.mjs` (also run in CI) verifies that every language has
 the same keys and that every key used in the app exists.

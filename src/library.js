@@ -68,27 +68,32 @@ export function initLibrary({ onOpen, onDelete, onFinish, onFile }) {
 const REFLOWABLE = ['epub', 'mobi', 'azw3', 'fb2', 'cbz'] // foliate-js formats
 const SUPPORTED = [...REFLOWABLE, 'pdf', 'txt', 'md']
 
-/** Import book files (dedup by content hash). `silent` skips the
- *  duplicates toast (used by Drive restore, where skipping is expected). */
-export async function importFiles(fileList, { silent = false } = {}) {
-  const { createFoliateReader } = await import('./engines/foliate-engine.js')
+/** Import book files (dedup by content hash); one that fails doesn't stop the
+ *  rest. Shows one notice about the files that weren't added. `silent` leaves
+ *  duplicates out of it (Drive restore, where skipping is expected);
+ *  `addedText(n)` is its first line when books were added. Returns file names:
+ *  { added, duplicates, unsupported, failed }, and `full`: no storage left. */
+export async function importFiles(fileList, { silent = false, addedText } = {}) {
   const seen = new Set() // hashes within this batch
-  const skipped = []
+  const result = { added: [], duplicates: [], unsupported: [], failed: [], full: false }
   for (const file of fileList) {
     const ext = (file.name.split('.').pop() || '').toLowerCase()
     const fmt = SUPPORTED.includes(ext) ? ext : null
-    if (!fmt) continue
+    if (!fmt) { result.unsupported.push(file.name); continue }
     // duplicate detection: content hash — same bytes are skipped no matter
     // the filename; also catches repeats inside a single multi-file drop
-    const sha = await db.sha256(await file.arrayBuffer()).catch(() => null)
+    let bytes
+    try { bytes = await file.arrayBuffer() }
+    catch { result.failed.push(file.name); continue } // gone meanwhile, or a folder
+    const sha = await db.sha256(bytes).catch(() => null)
     const dup = sha && (seen.has(sha) || await db.findBookByHash(sha).catch(() => null))
-    if (dup) { skipped.push(file.name); continue }
-    if (sha) seen.add(sha)
+    if (dup) { result.duplicates.push(file.name); continue }
     let meta = { format: fmt, sha256: sha }
     let tmp = null
     try {
       // read title/author/cover without fully rendering
       if (REFLOWABLE.includes(fmt)) {
+        const { createFoliateReader } = await import('./engines/foliate-engine.js')
         tmp = document.createElement('div')
         tmp.style.display = 'none'
         document.body.append(tmp)
@@ -102,24 +107,42 @@ export async function importFiles(fileList, { silent = false } = {}) {
       }
     } catch { /* keep filename as title */ }
     finally { tmp?.remove() }
-    await db.addBook(file, meta)
+    try {
+      await db.addBook(file, meta)
+      if (sha) seen.add(sha)
+      result.added.push(file.name)
+    } catch (e) {
+      console.error('everyread: could not add a book', e)
+      result.failed.push(file.name)
+      if (e?.name === 'QuotaExceededError') result.full = true
+    }
   }
-  if (skipped.length && !silent) showDupToast(skipped)
+  showImportNotice(result, { silent, addedText })
+  return result
 }
 
 // transient notice (duplicates, shared/launched imports)
-export function showAppToast(msg) {
+export function showAppToast(msg, ms = 4000) {
   const el = document.getElementById('dup-toast')
   el.querySelector('span').textContent = msg
   el.hidden = false
   clearTimeout(el.__hideTimer)
-  el.__hideTimer = setTimeout(() => { el.hidden = true }, 4000)
+  el.__hideTimer = setTimeout(() => { el.hidden = true }, ms)
 }
 
-// transient notice: duplicates were skipped during import
-function showDupToast(skipped) {
-  showAppToast(skipped.length === 1
-    ? tf('skipped_dup', skipped[0]) : tf('skipped_dups', skipped.length))
+// what an import did, a line for each kind; nothing when all went well
+function showImportNotice({ added, duplicates, unsupported, failed, full }, { silent, addedText }) {
+  const about = (names, one, many) => names.length > 1 ? many(names.length)
+    : names.length ? one(names[0]) : null
+  const lines = [
+    added.length && addedText?.(added.length),
+    !silent && about(duplicates, name => tf('skipped_dup', name), n => tf('skipped_dups', n)),
+    about(unsupported, name => tf('unsupported_file', name), n => tf('unsupported_files', n)),
+    about(failed, name => tf('add_failed', name), n => tf('add_failed_n', n)),
+    full && t('storage_full'),
+  ].filter(Boolean)
+  // problems need longer to read
+  if (lines.length) showAppToast(lines.join('\n'), unsupported.length || failed.length ? 9000 : 4000)
 }
 
 // ---------- toolbar: search + sort ----------
