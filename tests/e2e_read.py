@@ -2424,6 +2424,47 @@ def turning(p):
     ok('PDF guide does not mention swiping', visible(page, '#page-guide')
        and not visible(page, '#guide-swipe'))
     ctx.close()
+
+    # ---- PDF: input that arrives while a page is still being drawn ----
+    ctx, page, touch = open_book({'name': 'six.pdf', 'mimeType': 'application/pdf', 'buffer': outline_pdf()})
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
+    # all keys in one go, then the label right away (before any drawing can end)
+    KEYS = """keys => { for (const key of keys)
+        document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+        return document.querySelector('#seek-label').textContent }"""
+    WIDTH = "() => parseFloat(document.querySelector('canvas.pdf-page.front').style.width)"
+    def pdf_keys(*keys, settle=1200):
+        at_once = page.evaluate(KEYS, list(keys))
+        page.wait_for_timeout(settle)
+        return at_once
+    shown = lambda: page.evaluate(LABEL).split(' ·')[0]
+    page.wait_for_timeout(1000)
+    pdf_keys('ArrowRight', 'ArrowRight', 'ArrowRight')
+    ok('PDF: three quick presses turn three pages', shown() == '4 / 6', shown())
+    pdf_keys('ArrowLeft', 'ArrowLeft', 'ArrowLeft')
+    pdf_keys('ArrowRight', 'ArrowRight', 'ArrowLeft')
+    ok('PDF: right, right, left is one page on', shown() == '2 / 6', shown())
+    pdf_keys('ArrowRight')
+    at_once = pdf_keys('ArrowRight')
+    ok('PDF: the next page is ready before it is asked for', at_once.startswith('4 / 6'), at_once)
+    at_once = pdf_keys('ArrowLeft') and pdf_keys('ArrowLeft')
+    ok('PDF: so is the previous one when paging back', at_once.startswith('2 / 6'), at_once)
+    width = page.evaluate(WIDTH)
+    # to a page that is not prepared, so that the zoom comes during its drawing
+    page.evaluate("""keys => { (%s)(keys); document.querySelector('#font-inc').click() }""" % KEYS,
+                  ['ArrowRight', 'ArrowRight'])
+    page.wait_for_timeout(1200)
+    ok('PDF: zooming during a turn keeps the turn', shown() == '4 / 6', shown())
+    ratio = page.evaluate(WIDTH) / width
+    ok('PDF: and the zoom is applied', abs(ratio - 1.2) < .01, f'{ratio:.2f}')
+    page.evaluate("""keys => { (%s)(keys); document.querySelector('#back-btn').click() }""" % KEYS,
+                  ['ArrowRight', 'ArrowRight'])
+    page.wait_for_selector('#library-view:not([hidden])')
+    page.wait_for_timeout(500)
+    ok('PDF: closing the book during a turn is clean', not errors, str(errors))
+    ctx.close()
     browser.close()
     print(f'TURNING: {len(PASS) - pass_before} checks passed')
 
