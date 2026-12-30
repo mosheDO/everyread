@@ -253,7 +253,9 @@ End-to-end browser suite — **608 checks, thirty journeys**:
   and a phone-width layout check in both languages
 - *storage*: imports land in OPFS and survive a reload, legacy blob libraries
   migrate at launch and still open (including FB2, which needs its file name),
-  deleting frees the file, and everything works when OPFS is unavailable
+  deleting frees the file, takes everything of the book or (when it fails)
+  nothing, files left by a crash are cleaned up at launch, and everything works
+  when OPFS is unavailable
 - *turning* (Pixel 7 emulation): real touch gestures — slow, wobbly and quick
   taps, flicks, paused and cancelled swipes — each turn exactly one page (or
   none); the first-time guide; right-to-left books; reduced motion;
@@ -349,7 +351,9 @@ index.html
 IndexedDB holds the metadata, reading state and a pointer to each file.
 Libraries from before OPFS migrate in the background at launch — a blob is
 replaced only once its copy is verified. Browsers that can't write OPFS from
-a page keep using IndexedDB blobs. `navigator.storage.persist()` is requested
+a page keep using IndexedDB blobs. A book is deleted in one transaction, then its
+file; a file that a crash left without a book is removed at a later launch, once
+it is a day old. `navigator.storage.persist()` is requested
 to prevent eviction. Migration is one-way: `getFile` in `src/db.js` must keep
 reading both forms, and builds from before OPFS can't open migrated books.
 
