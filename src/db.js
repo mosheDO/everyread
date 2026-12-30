@@ -179,7 +179,11 @@ export async function backfillHashes() {
     if (!file) continue
     try {
       const sha = await sha256(await file.arrayBuffer())
-      await tx('books', 'readwrite', s => s.put({ ...b, sha256: sha }))
+      await tx('books', 'readwrite', s => {
+        const req = s.get(b.id)
+        // it may have been deleted meanwhile: don't bring it back
+        req.onsuccess = () => { if (req.result) s.put({ ...req.result, sha256: sha }) }
+      })
     } catch { /* unreadable blob — leave unhashed */ }
   }
 }
@@ -214,14 +218,37 @@ export async function getFile(id) {
   return stored && new File([stored], row.name, { type: row.type })
 }
 
+/** Delete a book and all we keep about it, in one transaction: if that fails,
+ *  the book stays whole. */
 export async function deleteBook(id) {
-  await tx('books', 'readwrite', s => s.delete(id))
-  await tx('files', 'readwrite', s => s.delete(id))
+  const db = await openDb()
+  await new Promise((resolve, reject) => {
+    const byId = ['books', 'files', 'state']
+    const byBook = ['annotations', 'bookmarks', 'translations']
+    const t = db.transaction([...byId, ...byBook], 'readwrite')
+    t.oncomplete = () => resolve()
+    t.onerror = t.onabort = () => reject(t.error)
+    for (const name of byId) t.objectStore(name).delete(id)
+    for (const name of byBook) {
+      t.objectStore(name).index('bookId').openCursor(id).onsuccess = e => {
+        const cursor = e.target.result
+        if (cursor) { cursor.delete(); cursor.continue() }
+      }
+    }
+  })
+  // OPFS can't join the transaction; removeOrphanFiles() catches a crash here
   await filestore.removeFile(id)
-  await tx('state', 'readwrite', s => s.delete(id))
-  await clearAnnotations(id).catch(() => {})
-  await clearBookmarks(id).catch(() => {})
-  await clearTranslations(id).catch(() => {})
+}
+
+/** Remove book files that a crash left without a `files` row. A new file has no
+ *  row yet while another tab is importing it, so only those over a day old. */
+export async function removeOrphanFiles() {
+  if (!filestore.supported()) return
+  const files = await filestore.listFiles()
+  const known = new Set(await tx('files', 'readonly', s => s.getAllKeys()))
+  for (const { id, lastModified } of files) {
+    if (!known.has(id) && Date.now() - lastModified > 864e5) await filestore.removeFile(id)
+  }
 }
 
 /** Reading state per book: { bookId, fraction, locator, updatedAt, movedAt,
@@ -306,23 +333,6 @@ export async function deleteAnnotation(id) {
   await tx('annotations', 'readwrite', s => s.delete(id))
 }
 
-export const clearAnnotations = bookId => clearByBook('annotations', bookId)
-
-async function clearByBook(store, bookId) {
-  const db = await openDb()
-  return new Promise((resolve, reject) => {
-    const t = db.transaction(store, 'readwrite')
-    const idx = t.objectStore(store).index('bookId')
-    const req = idx.openCursor(bookId)
-    req.onsuccess = () => {
-      const cursor = req.result
-      if (cursor) { cursor.delete(); cursor.continue() }
-    }
-    t.oncomplete = () => resolve()
-    t.onerror = () => reject(t.error)
-  })
-}
-
 // ---------- reading stats (daily buckets) ----------
 
 /** The reader's own calendar day (not the UTC one), as YYYY-MM-DD. */
@@ -389,8 +399,6 @@ export async function deleteBookmark(id) {
   await tx('bookmarks', 'readwrite', s => s.delete(id))
 }
 
-export const clearBookmarks = bookId => clearByBook('bookmarks', bookId)
-
 // ---------- translations (device-only: never part of a Drive backup) ----------
 
 const translationId = ({ bookId, src, tgt, text }) =>
@@ -405,5 +413,3 @@ export async function saveTranslation({ out, ...what }) {
   const id = await translationId(what)
   await tx('translations', 'readwrite', s => s.put({ id, bookId: what.bookId, out }))
 }
-
-export const clearTranslations = bookId => clearByBook('translations', bookId)

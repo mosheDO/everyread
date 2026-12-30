@@ -43,6 +43,15 @@ export async function readFile(id) {
   }
 }
 
+/** Every stored file: [{ id, lastModified }] */
+export async function listFiles() {
+  const files = []
+  for await (const [id, handle] of (await booksDir()).entries()) {
+    files.push({ id, lastModified: (await handle.getFile()).lastModified })
+  }
+  return files
+}
+
 export async function removeFile(id) {
   try { await (await booksDir()).removeEntry(id) } catch { /* not there */ }
 }

@@ -16,7 +16,7 @@ import argparse, io, json, os, re, subprocess, sys, time, zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import parse_qs, urlsplit
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
 _args = argparse.ArgumentParser(description='Everyread browser tests')
 _args.add_argument('base_url', nargs='?', default='http://localhost:4173')
@@ -2155,6 +2155,112 @@ FB2 = """<?xml version="1.0" encoding="UTF-8"?>
 <body><section><title><p>One</p></title><p>fb2 legacy payload</p></section></body>
 </FictionBook>"""
 
+# how many rows each store holds per book, highlights and all
+BOOK_ROWS = """() => new Promise((res, rej) => {
+    const req = indexedDB.open('everyread')
+    req.onsuccess = () => {
+        const db = req.result
+        const stores = ['books', 'files', 'state', 'annotations', 'bookmarks', 'translations']
+        const t = db.transaction(stores, 'readonly')
+        const out = {}
+        for (const name of stores) t.objectStore(name).getAll().onsuccess = e => {
+            for (const r of e.target.result) {
+                const id = r.bookId ?? r.id
+                out[id] = { ...out[id], [name]: (out[id]?.[name] ?? 0) + 1 }
+            }
+        }
+        t.oncomplete = () => { db.close(); res(out) }
+        t.onerror = () => rej(t.error)
+    }
+})"""
+
+def deleting(browser):
+    """Deleting a book takes everything of it or, when that fails, nothing."""
+    ctx = browser.new_context(locale='en-US')
+    page = ctx.new_page()
+    page.set_default_timeout(20000)
+    page.on('dialog', lambda d: d.accept())
+    page.goto(BASE, wait_until='networkidle')
+    page.evaluate("() => localStorage.setItem('everyread-auto-resume', '0')")
+    for i, path in enumerate((EPUB, HEBREW), 1):
+        page.set_input_files('#file-input', path)
+        page.wait_for_function('n => document.querySelectorAll(".book-card").length === n', arg=i)
+    # the first book listed is the one to delete; both get two rows of everything
+    page.evaluate("""() => new Promise((res, rej) => {
+        const req = indexedDB.open('everyread')
+        req.onsuccess = () => {
+            const db = req.result
+            const t = db.transaction(['books', 'state', 'annotations', 'bookmarks', 'translations'], 'readwrite')
+            t.objectStore('books').getAllKeys().onsuccess = e => {
+                for (const bookId of e.target.result) {
+                    t.objectStore('state').put({ bookId, fraction: 0.1, updatedAt: 1 })
+                    for (const store of ['annotations', 'bookmarks', 'translations'])
+                        for (const n of [1, 2])
+                            t.objectStore(store).put({ id: `${bookId}-${n}`, bookId, createdAt: n,
+                                cfi: 'epubcfi(/6/2)', text: 'x', out: 'x' })
+                }
+            }
+            t.oncomplete = () => { db.close(); res() }
+            t.onerror = () => rej(t.error)
+        }
+    })""")
+    page.reload(wait_until='networkidle')
+    before = page.evaluate(BOOK_ROWS)
+    files = page.evaluate(STORED_FILES)['files']
+    whole = {'books': 1, 'files': 1, 'state': 1, 'annotations': 2, 'bookmarks': 2, 'translations': 2}
+    assert len(before) == 2 and all(r == whole for r in before.values()), before
+
+    # the deletion fails half-way
+    page.evaluate("""() => {
+        const real = IDBObjectStore.prototype.delete
+        IDBObjectStore.prototype.delete = function (key) {
+            const req = real.call(this, key)
+            if (this.name === 'state') { this.transaction.abort(); window.__aborted = true }
+            return req
+        }
+    }""")
+    page.locator('.book-card').first.hover()
+    page.locator('.card-delete').first.click()
+    page.wait_for_function('() => window.__aborted')
+    page.wait_for_timeout(300)
+    page.reload(wait_until='networkidle')
+    after = page.evaluate(BOOK_ROWS)
+    ok('a deletion that fails half-way leaves the book whole',
+       after == before and page.evaluate(STORED_FILES)['files'] == files
+       and page.locator('.book-card').count() == 2, str(after))
+
+    page.locator('.book-card').first.hover()
+    page.locator('.card-delete').first.click()
+    page.wait_for_function('() => document.querySelectorAll(".book-card").length === 1')
+    after = page.evaluate(BOOK_ROWS)
+    ok('deleting a book takes everything of it, and nothing of another book',
+       len(after) == 1 and all(before[k] == v for k, v in after.items())
+       and set(page.evaluate(STORED_FILES)['files']) == set(after), str(after))
+
+    # files a crash left without a book, one of them just written (an import in another tab)
+    page.evaluate("""async () => {
+        const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('books')
+        for (const name of ['left-old', 'left-new']) {
+            const out = await (await dir.getFileHandle(name, { create: true })).createWritable()
+            await out.write('left behind')
+            await out.close()
+        }
+    }""")
+    # every file but left-new looks two days old
+    ctx.add_init_script("""
+        const real = Object.getOwnPropertyDescriptor(File.prototype, 'lastModified').get
+        Object.defineProperty(File.prototype, 'lastModified', { configurable: true,
+            get() { return real.call(this) - (this.name === 'left-new' ? 0 : 2 * 864e5) } })""")
+    page.reload(wait_until='networkidle')
+    try:
+        page.wait_for_function("async () => !('left-old' in (await (%s)()).files)" % STORED_FILES, timeout=5000)
+    except PlaywrightTimeout:
+        pass # reported below
+    left = set(page.evaluate(STORED_FILES)['files'])
+    ok('a book file left behind by a crash is cleaned up at launch',
+       left == {'left-new', *after}, str(left))
+    ctx.close()
+
 def storage(p):
     """Book files live in OPFS; legacy IndexedDB blobs migrate at launch;
     browsers without OPFS keep working from IndexedDB."""
@@ -2251,6 +2357,9 @@ def storage(p):
     page.wait_for_selector('#reader-view[data-ready]')
     page.wait_for_function("() => (%s)().includes('Chapter 1')" % READER_TEXT)
     ok('without OPFS, import and reading still work', True)
+    ctx.close()
+
+    deleting(browser)
 
     browser.close()
     print(f'STORAGE: {len(PASS) - pass_before} checks passed')
