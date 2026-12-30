@@ -316,7 +316,8 @@ python3 tests/e2e_read.py        # expects the preview server on :4173
 # only part 2 of 4, as CI does: python3 tests/e2e_read.py <base_url> --jobs 3 --shard 2/4
 ```
 
-Requires `playwright` + its chromium (`python3 -m playwright install chromium`).
+Requires `playwright` + its chromium (`pip install -r tests/requirements.txt`,
+then `python3 -m playwright install chromium`).
 
 ## Architecture
 
