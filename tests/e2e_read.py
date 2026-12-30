@@ -38,6 +38,20 @@ FRACTION = """
   return v?.lastLocation?.fraction ?? null
 }"""
 
+# [the page's color-scheme, text/background contrast of a dropdown's options]
+OPTION_COLOURS = """
+() => {
+  const lum = c => {
+    const [r, g, b, a = 1] = c.match(/[\\d.]+/g).map(Number)
+    if (a < 1) return NaN // see-through: the browser picks the colour
+    const [R, G, B] = [r, g, b].map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+    return .2126 * R + .7152 * G + .0722 * B
+  }
+  const cs = getComputedStyle(document.querySelector('#font-select option'))
+  const [lo, hi] = [lum(cs.color), lum(cs.backgroundColor)].sort((a, b) => a - b)
+  return [getComputedStyle(document.documentElement).colorScheme, (hi + .05) / (lo + .05) || 0]
+}"""
+
 READER_TEXT = """
 () => {
   const v = document.querySelector('foliate-view')
@@ -2068,6 +2082,9 @@ def settings(p):
             page.tap('#settings-btn')
             page.tap(f'button[data-theme="{theme}"]')
             page.screenshot(path=f'{SHOTS}/41-settings-{lang}-{theme}.png')
+            scheme, contrast = page.evaluate(OPTION_COLOURS)
+            ok(f'an open dropdown is readable ({lang}, {theme})',
+               scheme == ('dark' if theme == 'dark' else 'light') and contrast >= 4.5, f'{scheme}, {contrast:.2f}')
             page.tap('#settings-close')
         page.tap('#settings-btn')
         ok(f'the help shows without scrolling ({lang})', page.evaluate("""() =>

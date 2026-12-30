@@ -275,7 +275,7 @@ export async function createFoliateReader({
   ].filter(Boolean).join('\n')
   // content CSS shared by the reader and footnote popup views
   const contentCSS = () => `:root { background: ${currentTheme.bg}; color: ${currentTheme.fg} }
-      html { background: ${currentTheme.bg}; color-scheme: ${currentTheme.bg === '#fbf7f0' ? 'light' : 'dark'} }
+      html { background: ${currentTheme.bg}; color-scheme: ${currentTheme.bg === '#16191f' ? 'dark' : 'light'} }
       html, body { background: ${currentTheme.bg} }
       html { font-size: ${Math.round(currentFontScale * 100)}% }
       body { line-height: ${DEFAULT_LINE_HEIGHT}; font-kerning: normal; hanging-punctuation: allow-end }

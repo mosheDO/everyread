@@ -76,6 +76,8 @@ select {
   border: 1px solid rgba(128,128,128,.3); border-radius: 8px; padding: 7px 8px;
   min-height: 38px;
 }
+/* the open list needs solid colours: the browser's own may clash with the theme */
+option { background: var(--card); color: var(--fg); }
 
 /* arrows point along the reading direction of the UI */
 [dir="rtl"] #back-btn, [dir="rtl"] .continue-arrow { transform: scaleX(-1); }
