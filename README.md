@@ -209,7 +209,7 @@ The suite uses a fake Google. To check sync against the **real** Drive, run
 `http://localhost:5173/everyread/tests/drive_live.html` and sign in: it tries
 every operation in a temporary “Everyread test” folder.
 
-End-to-end browser suite — **608 checks, thirty journeys**:
+End-to-end browser suite — **629 checks, thirty journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -293,7 +293,8 @@ End-to-end browser suite — **608 checks, thirty journeys**:
   that code runs, neither when the book is added nor when it is read
 - *aloud* (stubbed speech): read aloud starts at the page in view, pauses and
   resumes, speaks whole sentences in the book's language (English, Hebrew, none
-  or a wrong one given), says when there is no voice for it;
+  or a wrong one given), says when there is no voice for it; the sentence is
+  marked without selecting it, so taps and the reader's own selection still work;
   choosing a voice; correcting how a word is said, follows into the next chapter and stops at the end of the book
 - *errors*: damaged books lead back to the library with a message, also at
   launch; unsupported files and failed saves are named and don't stop the other

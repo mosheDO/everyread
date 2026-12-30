@@ -18,7 +18,7 @@ const LAYOUT_VERSION = 2 // raise when saved page counts become wrong or change 
  * Returns an engine handle:
  *   { metadata, getTOC, prev, next, goLeft, goRight, isRTL, goTo, goToFraction, getPages, goToPage, getTOCPage, setTheme, adjustFont, setTypography,
  *     search, selectMatch, clearSearch, addAnnotation, deleteAnnotation,
- *     getLocation, initTTS, getTTS, speakFromPage, getSpokenLanguage, nextSection, destroy, engineKind: 'foliate' }
+ *     getLocation, initTTS, getTTS, speakFromPage, clearSpoken, getSpokenLanguage, nextSection, destroy, engineKind: 'foliate' }
  * Callbacks: onRelocate, onCenterTap, onKeydown (keys pressed in the book),
  *    onSelection (text selected / cleared),
  *   onAnnotationClick (existing highlight tapped), onOverlayReady (section
@@ -237,6 +237,25 @@ export async function createFoliateReader({
     draw(annotation.kind === 'quote' ? Overlayer.highlight : Overlayer.underline,
       { color: annotation.color })
   })
+  // ---- read aloud: mark the spoken sentence ----
+  // Drawn, not selected: a selection opens the selection bar and blocks taps.
+  const SPOKEN = 'everyread-spoken'
+  const drawSpoken = rects => {
+    const mark = Overlayer.highlight(rects)
+    mark.classList.add('er-spoken')
+    mark.style.fill = 'var(--accent)' // follows the theme
+    return mark
+  }
+  const clearSpoken = () => {
+    for (const { overlayer } of view.renderer?.getContents?.() ?? []) overlayer?.remove(SPOKEN)
+  }
+  const showSpoken = range => {
+    const doc = range.startContainer.ownerDocument
+    view.renderer.getContents().find(c => c.doc === doc)?.overlayer
+      ?.add(SPOKEN, range, drawSpoken, { passive: true })
+    return view.renderer.showAnchor?.(range)
+  }
+
   // tapping an existing highlight/quote in the text
   // (unless that tap just asked for a translation: the list would cover it)
   view.addEventListener('show-annotation', ({ detail }) => {
@@ -570,13 +589,15 @@ export async function createFoliateReader({
       if (lastRelocate) { updateCounts(); report() }
     },
     // ---- TTS (reflowable formats only) ----
-    initTTS: () => view.initTTS('sentence'),
+    initTTS: () => view.initTTS('sentence', showSpoken),
     getTTS: () => view.tts ?? null,
     // SSML from the page in view on (or from where it was paused on this page)
     speakFromPage: () => {
       const { tts } = view, page = view.lastLocation?.range
       return page?.startContainer.ownerDocument === tts?.doc ? tts?.from(page) : tts?.start()
     },
+    // remove the mark from the sentence spoken last
+    clearSpoken,
     // The language to read this chapter in. Hebrew books often declare English,
     // or nothing; their letters tell. null when unknown.
     getSpokenLanguage: () => {

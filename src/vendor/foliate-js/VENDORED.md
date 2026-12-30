@@ -62,6 +62,14 @@ The upstream README states the API is unstable and recommends vendoring/submodul
    - All nodes of a block are spoken, not only the first.
    - A missing or invalid language ("en_US") no longer makes `Intl.Segmenter` throw.
 
+7. `view.js`, `paginator.js`, `overlayer.js` (marked `EVERYREAD PATCH`) — the
+   sentence being spoken is drawn as a mark. Upstream selects it, which opens
+   the app's selection bar, blocks taps and replaces the reader's selection:
+   - `initTTS()` takes an optional `highlight` callback.
+   - `showAnchor()` scrolls to a range without touching the selection.
+   - `hitTest()` skips marks drawn with `passive`, so a saved highlight under
+     the spoken sentence can still be tapped.
+
 ## Scripts in books
 
 Not a patch, but the vendored code depends on it: `paginator.js` and

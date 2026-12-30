@@ -4214,8 +4214,23 @@ def aloud(p):
     last = lambda: said()[-1]['text']
     where = lambda: page.evaluate("""() => { const r = document.querySelector('foliate-view').renderer
         return [r.getContents()[0].index, r.page] }""")
-    marked = lambda: page.evaluate("""() => document.querySelector('foliate-view').renderer
-        .getContents()[0].doc.getSelection().toString().replace(/\\s+/g, ' ').trim()""")
+    # the sentence under the drawn mark: the one that covers the same lines
+    marked = lambda: page.evaluate("""() => {
+        const { doc, overlayer } = document.querySelector('foliate-view').renderer.getContents()[0]
+        const marks = overlayer.element.querySelectorAll('.er-spoken')
+        if (marks.length !== 1) return marks.length ? 'several marks' : ''
+        const drawn = [...marks[0].children].map(r => ['x', 'y', 'width'].map(a => +r.getAttribute(a)))
+        for (const p of doc.querySelectorAll('p')) {
+          const node = p.firstChild
+          if (node?.nodeType !== 3) continue
+          for (const { segment, index } of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(node.data)) {
+            const r = doc.createRange(); r.setStart(node, index); r.setEnd(node, index + segment.trimEnd().length)
+            const lines = [...r.getClientRects()].map(l => [l.left, l.top, l.width])
+            if (lines.length && lines.length === drawn.length
+                && lines.every((l, i) => l.every((n, j) => Math.abs(n - drawn[i][j]) < 8))) return segment.trim() } }
+        return 'something else' }""")
+    selected = lambda: page.evaluate("""() => document.querySelector('foliate-view').renderer
+        .getContents()[0].doc.getSelection().toString()""")
     def finish(event='end'):
         page.evaluate('e => end(e)', event)
         page.wait_for_timeout(700)
@@ -4254,14 +4269,60 @@ def aloud(p):
     ok('it is a whole sentence', last().startswith('Sentence ') and last().endswith('fill up.'), last())
     ok('the page stays', where() == at, f'{at} -> {where()}')
     ok('the sentence is marked', marked() == expected, marked())
+    ok('it is not selected, so the selection bar stays away', selected() == '' and not visible(page, '#selection-bar'),
+       selected())
     number = int(expected.split()[1])
     finish()
     ok('the next sentence follows', last().startswith(f'Sentence {number + 1} '), last())
+
+    ok('and the mark moves on to it', marked() == last(), marked())
+
+    print('[aloud] touching the page meanwhile')
+    before = where()
+    page.mouse.click(740, 400)
+    page.wait_for_timeout(600)
+    ok('a tap on the edge turns the page', where()[1] == before[1] + 1, f'{before} -> {where()}')
+    page.mouse.click(160, 400)
+    page.wait_for_timeout(600)
+    ok('and back', where() == before, f'{before} -> {where()}')
+    bars = lambda: not page.locator('#reader-view.immersive').count()
+    shown = bars()
+    page.mouse.click(450, 400)
+    page.wait_for_timeout(400)
+    ok('a tap in the middle toggles the bars', bars() != shown)
+    page.mouse.click(450, 400)
+    page.wait_for_timeout(400)
+    # the reader's own selection, on this page
+    page.evaluate("""() => { const v = document.querySelector('foliate-view'), { doc } = v.renderer.getContents()[0]
+        const r = v.lastLocation.range, node = [...doc.querySelectorAll('p')].find(p => r.intersectsNode(p)
+          && r.comparePoint(p.firstChild, 0) === 0).firstChild
+        doc.getSelection().setBaseAndExtent(node, 0, node, 8) }""")
+    page.wait_for_timeout(400)
+    ok('selecting text opens the selection bar', selected() == 'Sentence' and visible(page, '#selection-bar'), selected())
+    finish()
+    ok('the next sentence leaves that selection alone', selected() == 'Sentence' and visible(page, '#selection-bar'), selected())
+    page.evaluate("() => document.querySelector('foliate-view').renderer.getContents()[0].doc.getSelection().removeAllRanges()")
+    page.wait_for_timeout(300)
+    # a saved highlight under the mark
+    tapped = page.evaluate("""async () => { const v = document.querySelector('foliate-view')
+        const { doc, index, overlayer } = v.renderer.getContents()[0]
+        if (!overlayer.element.querySelector('.er-spoken rect')) return 'no mark'
+        const r = doc.createRange(), texts = [...doc.querySelectorAll('p')].map(p => p.firstChild)
+        r.setStart(texts[0], 0); r.setEnd(texts.at(-1), texts.at(-1).length)
+        const value = v.getCFI(index, r)
+        await v.addAnnotation({ value, kind: 'quote', color: 'yellow' })
+        end('end'); await new Promise(r => setTimeout(r, 300)) // the mark is drawn again, on top
+        const n = overlayer.element.querySelector('.er-spoken rect'), num = a => +n.getAttribute(a)
+        const hit = overlayer.hitTest({ x: num('x') + num('width') / 2, y: num('y') + num('height') / 2 })[0]
+        await v.deleteAnnotation({ value })
+        return hit === value ? 'highlight' : String(hit) }""")
+    ok('a saved highlight under the mark can still be tapped', tapped == 'highlight', tapped)
 
     print('[aloud] pause')
     paused = last()
     press()
     ok('pause stops', not playing() and page.evaluate('() => window.speaking === null'))
+    ok('and removes the mark', marked() == '', marked())
     press()
     ok('play repeats the interrupted sentence', last() == paused and playing(), last())
     press()
@@ -4315,11 +4376,13 @@ def aloud(p):
     finish()
     page.wait_for_timeout(500)
     ok('the end of the book stops it', not playing() and len(said()) == n, str(said()[n:]))
+    ok('and leaves no mark', marked() == '', marked())
     go(1)
     press()
     n = len(said())
     finish('error')
     ok('a speech error stops it', not playing() and len(said()) == n)
+    ok('and removes the mark too', marked() == '', marked())
     ok('English book, English voice', said()[-1]['lang'] == 'en' and said()[-1]['voice'] == 'English', str(said()[-1]))
     close_book()
 
