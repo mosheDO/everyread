@@ -156,14 +156,17 @@ searchInput.addEventListener('input', () => render())
 
 function sortBooks(books, states) {
   const key = sortSelect.value
+  // opened or added, whichever came last
+  const lastUsed = b => Math.max(b.addedAt, states[b.id]?.updatedAt ?? 0)
+  const recent = (a, b) => lastUsed(b) - lastUsed(a)
   const cmp = {
-    recent: (a, b) => b.addedAt - a.addedAt,
+    recent,
     title: (a, b) => (a.title ?? '').localeCompare(b.title ?? ''),
     author: (a, b) =>
       (a.author ?? '').localeCompare(b.author ?? '') || (a.title ?? '').localeCompare(b.title ?? ''),
     progress: (a, b) =>
       (states[b.id]?.fraction ?? 0) - (states[a.id]?.fraction ?? 0) || b.addedAt - a.addedAt,
-  }[key] ?? ((a, b) => b.addedAt - a.addedAt)
+  }[key] ?? recent
   return [...books].sort(cmp)
 }
 
