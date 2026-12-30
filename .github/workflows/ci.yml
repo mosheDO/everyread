@@ -9,10 +9,14 @@ permissions:
   contents: read
 
 jobs:
-  # ---- build + full browser e2e suite (every push and PR) ----
+  # ---- build + full browser e2e suite, spread over 4 machines (every push and PR) ----
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
 
@@ -50,21 +54,21 @@ jobs:
         run: |
           npm run preview -- --port 4173 &
           sleep 3
-          python3 -u tests/e2e_read.py http://localhost:4173/everyread/ --jobs 3
+          python3 -u tests/e2e_read.py http://localhost:4173/everyread/ --jobs 3 --shard ${{ matrix.shard }}/4
 
       - name: Upload failure screenshots
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-screenshots
+          name: e2e-screenshots-${{ matrix.shard }}
           path: /tmp/everyread-e2e/
           if-no-files-found: ignore
 
-  # ---- package dist/ for GitHub Pages (main only, after tests pass) ----
+  # ---- package dist/ for GitHub Pages (main only, while the tests run) ----
   # A job of its own: GitHub may list a new artifact only seconds after the
-  # upload, and rerunning a failed deploy must not upload a second one.
+  # upload (the tests take longer than that), and rerunning a failed deploy must
+  # not upload a second one.
   package:
-    needs: test
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
@@ -89,9 +93,9 @@ jobs:
         with:
           path: dist
 
-  # ---- publish the package ----
+  # ---- publish the package, only after all tests pass ----
   deploy:
-    needs: package
+    needs: [test, package]
     runs-on: ubuntu-latest
     permissions:
       pages: write
@@ -100,8 +104,5 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Wait until GitHub lists the package
-        run: sleep 20
-
       - id: deployment
         uses: actions/deploy-pages@v4

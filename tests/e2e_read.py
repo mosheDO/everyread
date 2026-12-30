@@ -9,7 +9,7 @@ Run 2 — mobile journey (iPhone 13 emulation: 390x844, DPR 3, touch):
   no horizontal overflow -> tap-edge page turns -> reader menu sheet ->
   TOC navigation -> font size setting -> immersive toggle -> seek slider.
 
-Usage:  python3 tests/e2e_read.py  [base_url] [journey ...] [--jobs N]   (default: all, one at a time)
+Usage:  python3 tests/e2e_read.py  [base_url] [journey ...] [--jobs N] [--shard I/N]   (default: all, one at a time)
 Requires: playwright (pip), chromium installed via `python3 -m playwright install chromium`
 """
 import argparse, io, json, os, re, subprocess, sys, time, zipfile
@@ -22,6 +22,7 @@ _args = argparse.ArgumentParser(description='Everyread browser tests')
 _args.add_argument('base_url', nargs='?', default='http://localhost:4173')
 _args.add_argument('journeys', nargs='*', help='only these journeys (default: all)')
 _args.add_argument('--jobs', type=int, default=1, help='how many journeys run at the same time')
+_args.add_argument('--shard', default='1/1', metavar='I/N', help='only part I of N, to spread the journeys over machines')
 ARGS = _args.parse_intermixed_args()
 BASE = ARGS.base_url
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -2761,16 +2762,17 @@ def outline_pdf():
     return out + f'trailer\n<< /Size 16 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF'.encode()
 
 
-def goto(p):
-    """Go to page, and the current chapter in Contents."""
-    print('\n[goto] go to page + current chapter')
+LABEL = "() => document.querySelector('#seek-label').textContent"
+CURRENT = """() => [...document.querySelectorAll('#toc-wrap [aria-current]')].map(e => {
+    const c = e.cloneNode(true); c.querySelector('.toc-page')?.remove(); return c.textContent })"""
+# the page shown beside each entry (null = none)
+TOC_PAGES = """() => [...document.querySelectorAll('#toc-wrap a')].map(e =>
+    +e.querySelector('.toc-page')?.textContent || null)"""
+
+def _page_finding(p, title, part):
+    """Go to page, and the chapters and page numbers in Contents."""
+    print(f'\n{title}')
     browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
-    LABEL = "() => document.querySelector('#seek-label').textContent"
-    CURRENT = """() => [...document.querySelectorAll('#toc-wrap [aria-current]')].map(e => {
-        const c = e.cloneNode(true); c.querySelector('.toc-page')?.remove(); return c.textContent })"""
-    # the page shown beside each entry (null = none)
-    TOC_PAGES = """() => [...document.querySelectorAll('#toc-wrap a')].map(e =>
-        +e.querySelector('.toc-page')?.textContent || null)"""
     errors = []
 
     def open_book(file, lang='en', **settings):
@@ -2810,166 +2812,172 @@ def goto(p):
         page.locator('#menu-btn').tap()
         page.locator('#sheet-tabs button[data-tab="toc"]').tap()
 
-    for name, file, forward in (('English', EPUB, 'ArrowRight'), ('Hebrew', HEBREW, 'ArrowLeft')):
-        ctx, page = open_book(file)
-        _, total = counted(page)
-        for n in [*range(1, total + 1), 1, total, 2]:
-            go(page, n)
-            assert numbers(page) == (n, total), f'{name}: go to {n}: {numbers(page)}'
-        ok(f'{name}: every page can be reached by number', True, f'{total} pages')
-        page.keyboard.press(forward)
-        page.wait_for_timeout(700)
-        ok(f'{name}: the next turn adds 1', numbers(page) == (3, total))
-        go(page, 9999)
-        ok(f'{name}: too high goes to the last page', numbers(page) == (total, total))
-        go(page, 0)
-        ok(f'{name}: 0 goes to page 1', numbers(page) == (1, total))
-        ctx.close()
-
-    # ---- current chapter ----
-    ctx, page = open_book(EPUB)
-    counted(page)
-    contents(page)
-    ok('first chapter is marked on opening', page.evaluate(CURRENT) == ['Chapter 1'], str(page.evaluate(CURRENT)))
-    page.locator('#toc-wrap a', has_text='Chapter 2').first.tap()
-    page.wait_for_timeout(700)
-    contents(page)
-    look = page.evaluate("""() => { const [c, o] = ['[aria-current]', 'a:not([aria-current])'].map(s =>
-        getComputedStyle(document.querySelector('#toc-wrap ' + s))); return c.color !== o.color && c.fontWeight > o.fontWeight }""")
-    ok('Contents marks Chapter 2, visibly', page.evaluate(CURRENT) == ['Chapter 2'] and look)
-    page.screenshot(path=os.path.join(SHOTS, 'goto-en.png'))
-    page.keyboard.press('Escape')
-
-    # ---- typing belongs to the field ----
-    contents(page)
-    page.locator('#sheet-tabs button[data-tab="search"]').tap()
-    before = page.evaluate(LABEL)
-    page.locator('#search-input').tap()
-    page.keyboard.type('lazy dog')
-    page.keyboard.press('ArrowLeft')
-    page.wait_for_timeout(500)
-    ok('spaces and arrows in the search box stay there',
-       page.input_value('#search-input') == 'lazy dog' and page.evaluate(LABEL) == before)
-    ctx.close()
-
-    # ---- page numbers in Contents: each is the page its entry leads to ----
-    import io, re, zipfile
-    buf = io.BytesIO() # chapter 2 gets sub-headings in the middle, one of them broken
-    with zipfile.ZipFile(EPUB) as src, zipfile.ZipFile(buf, 'w') as out:
-        for item in src.infolist():
-            data = src.read(item)
-            if item.filename.endswith('chapter2.xhtml'):
-                parts = data.decode().split('<p')
-                for i, at in enumerate((len(parts) // 2, len(parts) - 1)): parts[at] = f' id="s{i}"' + parts[at]
-                data = '<p'.join(parts).encode()
-            if item.filename.endswith('nav.xhtml'):
-                data, n = re.subn(r'(<a href="chapter2.xhtml">[^<]*</a>)', r'\1<ol>' + ''.join(
-                    f'<li><a href="chapter2.xhtml#{s}">Part {s} with a rather long title that has to wrap on a phone</a></li>'
-                    for s in ('s0', 's1', 'gone')) + '</ol>', data.decode(), count=1)
-                assert n == 1
-                data = data.encode()
-            out.writestr(item, data)
-    nested = {'name': 'nested.epub', 'mimeType': 'application/epub+zip', 'buffer': buf.getvalue()}
-    for name, file, lang in (('English', EPUB, 'en'), ('Hebrew', HEBREW, 'he'), ('sub-headings', nested, 'en')):
-        ctx, page = open_book(file, lang)
-        def landings():
-            counted(page)
-            contents(page)
-            shown, landed = page.evaluate(TOC_PAGES), []
-            page.keyboard.press('Escape')
-            for i in range(len(shown)):
-                contents(page)
-                page.evaluate("i => document.querySelectorAll('#toc-wrap a')[i].click()", i)
-                page.wait_for_timeout(700)
-                landed.append(numbers(page)[0])
-            return shown, landed
-        shown, landed = landings()
-        ok(f'{name}: Contents numbers are the pages they lead to', shown == landed and len(set(shown)) > 2, f'{shown} {landed}')
-        if name == 'sub-headings':
-            ok('sub-headings have pages of their own', shown[1] < shown[2] < shown[3] and shown[4] == shown[1], str(shown))
-            contents(page)
-            page.wait_for_timeout(300)
-            page.screenshot(path=os.path.join(SHOTS, 'toc-pages.png'))
-            page.locator('#sheet-tabs button[data-tab="settings"]').tap()
-            for _ in range(3): page.locator('#font-inc').tap()
-            page.keyboard.press('Escape')
-            page.wait_for_timeout(1500)
-            bigger, landed = landings()
-            ok('bigger text: new numbers, still right', bigger == landed and bigger[-1] > shown[-1], f'{bigger} {landed}')
-            page.evaluate("document.querySelector('#back-btn').click()")
-            page.wait_for_selector('.book-card')
-            page.locator('.book-card').first.tap()
-            page.wait_for_selector('#reader-view[data-ready]')
-            counted(page)
-            contents(page)
-            ok('reopened: the numbers are there', page.evaluate(TOC_PAGES) == bigger)
-        ctx.close()
-
-    # ---- chapter numbers, no numbers ----
-    ctx, page = open_book(EPUB, **{'page-numbers': 'chapter'})
-    _, total = counted(page)
-    go(page, total)
-    contents(page)
-    ok('chapter mode: no numbers in Contents', set(page.evaluate(TOC_PAGES)) == {None})
-    page.keyboard.press('Escape')
-    ok('chapter mode goes within the chapter', numbers(page) == (total, total), f'{total}')
-    ctx.close()
-    ctx, page = open_book(EPUB, **{'page-numbers': 'off'})
-    go(page, 70)
-    f = page.evaluate(FRACTION)
-    contents(page)
-    ok('numbers off: none in Contents', set(page.evaluate(TOC_PAGES)) == {None})
-    ok('numbers off: goes to a percentage', page.locator('#goto-total').text_content() == '%' and 0.6 < f < 0.85, f'{f:.2f}')
-    ctx.close()
-
-    # ---- a long list opens at the current chapter ----
-    import io, zipfile
-    buf = io.BytesIO()
-    with zipfile.ZipFile(EPUB) as src, zipfile.ZipFile(buf, 'w') as out:
-        chapter = src.read('OEBPS/chapter2.xhtml')
-        for item in src.infolist():
-            data = src.read(item)
-            if item.filename.endswith('content.opf'):
-                data = data.decode().replace('</manifest>', ''.join(f'<item id="ch{i}" href="chapter{i}.xhtml" '
-                    'media-type="application/xhtml+xml"/>' for i in range(4, 41)) + '</manifest>').replace(
-                    '</spine>', ''.join(f'<itemref idref="ch{i}"/>' for i in range(4, 41)) + '</spine>').encode()
-            if item.filename.endswith('nav.xhtml'):
-                data = data.decode().replace('</ol>', ''.join(
-                    f'<li><a href="chapter{i}.xhtml">Chapter {i}</a></li>' for i in range(4, 41)) + '</ol>', 1).encode()
-            out.writestr(item, data)
-        for i in range(4, 41): out.writestr(f'OEBPS/chapter{i}.xhtml', chapter)
-    ctx, page = open_book({'name': 'long.epub', 'mimeType': 'application/epub+zip', 'buffer': buf.getvalue()}, 'he')
-    _, total = counted(page)
-    go(page, total // 2)
-    contents(page)
-    page.wait_for_timeout(400)
-    seen = page.evaluate("""() => { const r = document.querySelector('#toc-wrap [aria-current]').getBoundingClientRect()
-        const f = document.querySelector('#goto-form').getBoundingClientRect()
-        return r.top >= f.bottom && r.bottom <= innerHeight && document.querySelector('#sheet-tab-toc').scrollTop > 0 }""")
-    ok('long Contents opens at the current chapter, under the go-to row', seen, str(page.evaluate(CURRENT)))
-    page.screenshot(path=os.path.join(SHOTS, 'goto-he.png'))
-    ctx.close()
-
-    # ---- PDF + plain text ----
-    ctx, page = open_book({'name': 'outline.pdf', 'mimeType': 'application/pdf', 'buffer': outline_pdf()})
-    page.wait_for_function("() => document.querySelectorAll('.pdf-toc-item').length === 3")
-    contents(page)
-    ok('PDF: Contents shows the outline pages', page.evaluate(TOC_PAGES) == [1, 2, 4], str(page.evaluate(TOC_PAGES)))
-    page.keyboard.press('Escape')
-    marks = []
-    for n in range(1, 7):
-        go(page, n)
-        assert numbers(page) == (n, 6), f'PDF go to {n}: {numbers(page)}'
-        marks += page.evaluate(CURRENT)
-    ok('PDF: go to page, and Contents follows', marks == ['One', 'One-b', 'One-b', 'Two', 'Two', 'Two'], str(marks))
-    ctx.close()
-    ctx, page = open_book({'name': 'a.txt', 'mimeType': 'text/plain', 'buffer': ('Some words. ' * 60 + '\n\n').encode() * 40})
-    go(page, 50)
-    ok('TXT: goes to a percentage', page.evaluate(LABEL) == '50%', page.evaluate(LABEL))
-    ctx.close()
+    part(open_book, counted, numbers, go, contents)
     ok('no page errors', not errors, str(errors))
     browser.close()
-    print(f'GOTO: {len(PASS) - pass_before} checks passed')
+    print(f'{title.split("]")[0][1:].upper()}: {len(PASS) - pass_before} checks passed')
+
+def goto(p):
+    def part(open_book, counted, numbers, go, contents):
+        for name, file, forward in (('English', EPUB, 'ArrowRight'), ('Hebrew', HEBREW, 'ArrowLeft')):
+            ctx, page = open_book(file)
+            _, total = counted(page)
+            for n in [*range(1, total + 1), 1, total, 2]:
+                go(page, n)
+                assert numbers(page) == (n, total), f'{name}: go to {n}: {numbers(page)}'
+            ok(f'{name}: every page can be reached by number', True, f'{total} pages')
+            page.keyboard.press(forward)
+            page.wait_for_timeout(700)
+            ok(f'{name}: the next turn adds 1', numbers(page) == (3, total))
+            go(page, 9999)
+            ok(f'{name}: too high goes to the last page', numbers(page) == (total, total))
+            go(page, 0)
+            ok(f'{name}: 0 goes to page 1', numbers(page) == (1, total))
+            ctx.close()
+
+        # ---- current chapter ----
+        ctx, page = open_book(EPUB)
+        counted(page)
+        contents(page)
+        ok('first chapter is marked on opening', page.evaluate(CURRENT) == ['Chapter 1'], str(page.evaluate(CURRENT)))
+        page.locator('#toc-wrap a', has_text='Chapter 2').first.tap()
+        page.wait_for_timeout(700)
+        contents(page)
+        look = page.evaluate("""() => { const [c, o] = ['[aria-current]', 'a:not([aria-current])'].map(s =>
+            getComputedStyle(document.querySelector('#toc-wrap ' + s))); return c.color !== o.color && c.fontWeight > o.fontWeight }""")
+        ok('Contents marks Chapter 2, visibly', page.evaluate(CURRENT) == ['Chapter 2'] and look)
+        page.screenshot(path=os.path.join(SHOTS, 'goto-en.png'))
+        page.keyboard.press('Escape')
+
+        # ---- typing belongs to the field ----
+        contents(page)
+        page.locator('#sheet-tabs button[data-tab="search"]').tap()
+        before = page.evaluate(LABEL)
+        page.locator('#search-input').tap()
+        page.keyboard.type('lazy dog')
+        page.keyboard.press('ArrowLeft')
+        page.wait_for_timeout(500)
+        ok('spaces and arrows in the search box stay there',
+           page.input_value('#search-input') == 'lazy dog' and page.evaluate(LABEL) == before)
+        ctx.close()
+
+        # ---- chapter numbers, no numbers ----
+        ctx, page = open_book(EPUB, **{'page-numbers': 'chapter'})
+        _, total = counted(page)
+        go(page, total)
+        contents(page)
+        ok('chapter mode: no numbers in Contents', set(page.evaluate(TOC_PAGES)) == {None})
+        page.keyboard.press('Escape')
+        ok('chapter mode goes within the chapter', numbers(page) == (total, total), f'{total}')
+        ctx.close()
+        ctx, page = open_book(EPUB, **{'page-numbers': 'off'})
+        go(page, 70)
+        f = page.evaluate(FRACTION)
+        contents(page)
+        ok('numbers off: none in Contents', set(page.evaluate(TOC_PAGES)) == {None})
+        ok('numbers off: goes to a percentage', page.locator('#goto-total').text_content() == '%' and 0.6 < f < 0.85, f'{f:.2f}')
+        ctx.close()
+
+        # ---- a long list opens at the current chapter ----
+        buf = io.BytesIO()
+        with zipfile.ZipFile(EPUB) as src, zipfile.ZipFile(buf, 'w') as out:
+            chapter = src.read('OEBPS/chapter2.xhtml')
+            for item in src.infolist():
+                data = src.read(item)
+                if item.filename.endswith('content.opf'):
+                    data = data.decode().replace('</manifest>', ''.join(f'<item id="ch{i}" href="chapter{i}.xhtml" '
+                        'media-type="application/xhtml+xml"/>' for i in range(4, 41)) + '</manifest>').replace(
+                        '</spine>', ''.join(f'<itemref idref="ch{i}"/>' for i in range(4, 41)) + '</spine>').encode()
+                if item.filename.endswith('nav.xhtml'):
+                    data = data.decode().replace('</ol>', ''.join(
+                        f'<li><a href="chapter{i}.xhtml">Chapter {i}</a></li>' for i in range(4, 41)) + '</ol>', 1).encode()
+                out.writestr(item, data)
+            for i in range(4, 41): out.writestr(f'OEBPS/chapter{i}.xhtml', chapter)
+        ctx, page = open_book({'name': 'long.epub', 'mimeType': 'application/epub+zip', 'buffer': buf.getvalue()}, 'he')
+        _, total = counted(page)
+        go(page, total // 2)
+        contents(page)
+        page.wait_for_timeout(400)
+        seen = page.evaluate("""() => { const r = document.querySelector('#toc-wrap [aria-current]').getBoundingClientRect()
+            const f = document.querySelector('#goto-form').getBoundingClientRect()
+            return r.top >= f.bottom && r.bottom <= innerHeight && document.querySelector('#sheet-tab-toc').scrollTop > 0 }""")
+        ok('long Contents opens at the current chapter, under the go-to row', seen, str(page.evaluate(CURRENT)))
+        page.screenshot(path=os.path.join(SHOTS, 'goto-he.png'))
+        ctx.close()
+
+        # ---- PDF + plain text ----
+        ctx, page = open_book({'name': 'outline.pdf', 'mimeType': 'application/pdf', 'buffer': outline_pdf()})
+        page.wait_for_function("() => document.querySelectorAll('.pdf-toc-item').length === 3")
+        contents(page)
+        ok('PDF: Contents shows the outline pages', page.evaluate(TOC_PAGES) == [1, 2, 4], str(page.evaluate(TOC_PAGES)))
+        page.keyboard.press('Escape')
+        marks = []
+        for n in range(1, 7):
+            go(page, n)
+            assert numbers(page) == (n, 6), f'PDF go to {n}: {numbers(page)}'
+            marks += page.evaluate(CURRENT)
+        ok('PDF: go to page, and Contents follows', marks == ['One', 'One-b', 'One-b', 'Two', 'Two', 'Two'], str(marks))
+        ctx.close()
+        ctx, page = open_book({'name': 'a.txt', 'mimeType': 'text/plain', 'buffer': ('Some words. ' * 60 + '\n\n').encode() * 40})
+        go(page, 50)
+        ok('TXT: goes to a percentage', page.evaluate(LABEL) == '50%', page.evaluate(LABEL))
+        ctx.close()
+    _page_finding(p, '[goto] go to page + current chapter', part)
+
+def contents(p):
+    def part(open_book, counted, numbers, go, contents):
+        # ---- page numbers in Contents: each is the page its entry leads to ----
+        buf = io.BytesIO() # chapter 2 gets sub-headings in the middle, one of them broken
+        with zipfile.ZipFile(EPUB) as src, zipfile.ZipFile(buf, 'w') as out:
+            for item in src.infolist():
+                data = src.read(item)
+                if item.filename.endswith('chapter2.xhtml'):
+                    parts = data.decode().split('<p')
+                    for i, at in enumerate((len(parts) // 2, len(parts) - 1)): parts[at] = f' id="s{i}"' + parts[at]
+                    data = '<p'.join(parts).encode()
+                if item.filename.endswith('nav.xhtml'):
+                    data, n = re.subn(r'(<a href="chapter2.xhtml">[^<]*</a>)', r'\1<ol>' + ''.join(
+                        f'<li><a href="chapter2.xhtml#{s}">Part {s} with a rather long title that has to wrap on a phone</a></li>'
+                        for s in ('s0', 's1', 'gone')) + '</ol>', data.decode(), count=1)
+                    assert n == 1
+                    data = data.encode()
+                out.writestr(item, data)
+        nested = {'name': 'nested.epub', 'mimeType': 'application/epub+zip', 'buffer': buf.getvalue()}
+        for name, file, lang in (('English', EPUB, 'en'), ('Hebrew', HEBREW, 'he'), ('sub-headings', nested, 'en')):
+            ctx, page = open_book(file, lang)
+            def landings():
+                counted(page)
+                contents(page)
+                shown, landed = page.evaluate(TOC_PAGES), []
+                page.keyboard.press('Escape')
+                for i in range(len(shown)):
+                    contents(page)
+                    page.evaluate("i => document.querySelectorAll('#toc-wrap a')[i].click()", i)
+                    page.wait_for_timeout(700)
+                    landed.append(numbers(page)[0])
+                return shown, landed
+            shown, landed = landings()
+            ok(f'{name}: Contents numbers are the pages they lead to', shown == landed and len(set(shown)) > 2, f'{shown} {landed}')
+            if name == 'sub-headings':
+                ok('sub-headings have pages of their own', shown[1] < shown[2] < shown[3] and shown[4] == shown[1], str(shown))
+                contents(page)
+                page.wait_for_timeout(300)
+                page.screenshot(path=os.path.join(SHOTS, 'toc-pages.png'))
+                page.locator('#sheet-tabs button[data-tab="settings"]').tap()
+                for _ in range(3): page.locator('#font-inc').tap()
+                page.keyboard.press('Escape')
+                page.wait_for_timeout(1500)
+                bigger, landed = landings()
+                ok('bigger text: new numbers, still right', bigger == landed and bigger[-1] > shown[-1], f'{bigger} {landed}')
+                page.evaluate("document.querySelector('#back-btn').click()")
+                page.wait_for_selector('.book-card')
+                page.locator('.book-card').first.tap()
+                page.wait_for_selector('#reader-view[data-ready]')
+                counted(page)
+                contents(page)
+                ok('reopened: the numbers are there', page.evaluate(TOC_PAGES) == bigger)
+            ctx.close()
+    _page_finding(p, '[contents] page numbers in Contents', part)
 
 
 def back(p):
@@ -4133,6 +4141,26 @@ def errors(p):
 
 # measures how quick page turns are: other browsers on the same cores would disturb it
 RUN_ALONE = {'pages'}
+# started first, so that none is still running after all others ended; only an
+# order: journeys missing here run too
+SLOWEST = ['goto', 'furthest', 'contents', 'turning', 'help_pages', 'desktop', 'back', 'devices', 'finished',
+           'autosync', 'typography', 'resume']
+
+def slowest_first(names):
+    return sorted(names, key=lambda n: SLOWEST.index(n) if n in SLOWEST else len(SLOWEST))
+
+def pick_shard(names, shard):
+    """Part I of N: the first part has the journeys that run alone, the others share the rest."""
+    match = re.fullmatch(r'(\d+)/(\d+)', shard)
+    i, n = map(int, match.groups()) if match else (0, 0)
+    if not 1 <= i <= n:
+        sys.exit(f'--shard must be I/N with I from 1 to N, not {shard}')
+    if n == 1: return names
+    if i == 1: picked = [x for x in names if x in RUN_ALONE]
+    else: picked = slowest_first(x for x in names if x not in RUN_ALONE)[i - 2::n - 1]
+    if not picked:
+        sys.exit(f'--shard {shard} has no journeys')
+    return picked
 
 def print_times(times):
     if len(times) < 2: return
@@ -4151,7 +4179,7 @@ def run_parallel(names, jobs):
                               encoding='utf-8', errors='replace')
         return name, done, time.monotonic() - start
 
-    together = [n for n in names if n not in RUN_ALONE]
+    together = slowest_first(n for n in names if n not in RUN_ALONE)
     alone = [n for n in names if n in RUN_ALONE]
     for group, workers in ((together, jobs), (alone, 1)):
         with ThreadPoolExecutor(workers) as pool:
@@ -4171,7 +4199,7 @@ def run_parallel(names, jobs):
 def main():
     global pass_before
     journeys = [desktop, mobile, upgrade, duplicates, sync, devices, autosync, furthest, signin, intake, resume,
-                language, settings, storage, turning, typography, pages, goto, back, awake, finished, export,
+                language, settings, storage, turning, typography, pages, goto, contents, back, awake, finished, export,
                 help_pages, help_limits, visits, scripts, errors]
     wanted = ARGS.journeys
     unknown = set(wanted) - {j.__name__ for j in journeys}
@@ -4180,6 +4208,8 @@ def main():
     if ARGS.jobs < 1:
         sys.exit('--jobs must be at least 1')
     journeys = [j for j in journeys if not wanted or j.__name__ in wanted]
+    names = pick_shard([j.__name__ for j in journeys], ARGS.shard)
+    journeys = [j for j in journeys if j.__name__ in names]
     if ARGS.jobs > 1:
         return run_parallel([j.__name__ for j in journeys], ARGS.jobs)
     times = {}

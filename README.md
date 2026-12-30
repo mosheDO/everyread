@@ -158,8 +158,9 @@ It works fully offline (books + engines are cached by the service worker).
 
 ## Deployment & CI
 
-Every push runs the full e2e suite in GitHub Actions; pushes to `main`
-additionally publish `dist/` to GitHub Pages (`.github/workflows/ci.yml`).
+Every pull request and push to `main` runs the full e2e suite in GitHub Actions,
+spread over four machines; pushes to `main` also publish `dist/` to GitHub Pages
+once all four pass (`.github/workflows/ci.yml`).
 The app is built with `base: '/everyread/'` so all assets, the manifest and
 the service worker resolve under the Pages path prefix.
 
@@ -202,7 +203,7 @@ The suite uses a fake Google. To check sync against the **real** Drive, run
 `http://localhost:5173/everyread/tests/drive_live.html` and sign in: it tries
 every operation in a temporary “Everyread test” folder.
 
-End-to-end browser suite — **531 checks, twenty-seven journeys**:
+End-to-end browser suite — **532 checks, twenty-eight journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -256,6 +257,10 @@ End-to-end browser suite — **531 checks, twenty-seven journeys**:
 - *pages*: page numbers run 1 to N in steps of 1 through whole books (English,
   Hebrew, large type), survive bar taps, rotation and reopening, and are counted
   without slowing page turns in a 60-chapter book
+- *goto*: go to a page or percentage by number, in EPUB, PDF and TXT; Contents
+  marks the current chapter and opens at it
+- *contents*: the page number beside each entry in Contents is the page it leads
+  to (English, Hebrew, sub-headings, bigger text, after reopening)
 - *back*: Back closes one layer at a time and never leaves the app from inside a
   book — also right after launch with no touch, without `CloseWatcher`, on a
   double-tapped arrow, and while a book is still loading
@@ -295,6 +300,7 @@ npm run build && npm run preview -- --port 4173 &
 python3 tests/e2e_read.py        # expects the preview server on :4173
 # only some journeys: python3 tests/e2e_read.py <base_url> storage upgrade
 # faster, 3 journeys at a time: python3 tests/e2e_read.py <base_url> --jobs 3
+# only part 2 of 4, as CI does: python3 tests/e2e_read.py <base_url> --jobs 3 --shard 2/4
 ```
 
 Requires `playwright` + its chromium (`python3 -m playwright install chromium`).
