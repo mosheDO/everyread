@@ -158,7 +158,11 @@ option { background: var(--card); color: var(--fg); }
   grid-column: 1 / -1; padding: 10px 0 2px; text-align: start; cursor: pointer;
   background: none; border: none; color: var(--fg-dim); font: inherit; font-size: 14px; font-weight: 600;
 }
-.finished-heading::before { content: '▾'; display: inline-block; width: 1.3em; }
+/* drawn, not a glyph: centred in a square, so it turns in place */
+.finished-heading::before {
+  content: ''; display: inline-block; width: .7em; height: .7em; margin-inline-end: .5em;
+  background: currentColor; clip-path: polygon(0 25%, 100% 25%, 50% 75%);
+}
 .finished-heading[aria-expanded="false"]::before { transform: rotate(-90deg); }
 [dir="rtl"] .finished-heading[aria-expanded="false"]::before { transform: rotate(90deg); }
 .finished-heading:disabled { cursor: default; }
