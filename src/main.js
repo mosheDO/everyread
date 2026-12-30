@@ -501,7 +501,7 @@ async function closeBook() {
   refreshReadingTime = null
   pageGuide.hidden = true
   closeSheet()
-  aloud.stop()
+  aloud.close()
   try { engine?.clearSearch?.() } catch { /* pdf/text engines don't have it */ }
   hideSelectionBar()
   readerView.classList.remove('immersive')
@@ -1197,6 +1197,7 @@ const aloud = createReadAloud({
   getEngine: () => engine,
   getWordFixes: () => wordFixes,
   onNoVoice: lang => showAppToast(tf('no_voice', langName(langBase(lang))), 9000),
+  onSleep: () => { flushStateNow(); wakeLock.rest() },
 })
 
 // ---------- how a word is said: the reader's corrections ----------

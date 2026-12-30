@@ -99,7 +99,11 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   after a pause it repeats the interrupted sentence. Choose the **reading voice**
   in the Aa tab (online voices are marked: the text is sent to their provider),
   and select a word → **Say as…** to correct how it is said in that book, such as
-  a Hebrew name the voice gets wrong.
+  a Hebrew name the voice gets wrong. While it reads, a bar above the seek bar
+  has the **speed** (0.75× to 2×, remembered) and a **sleep timer** (15, 30 or 60
+  minutes, or the end of the chapter): it finishes the sentence, stops, and lets
+  the screen turn off. Several chapters inside one file of the book count as one.
+  Some browsers may stop speaking when the screen locks or the app is in the background.
 - **Relaunch where you left off**: reading positions are saved by exact text
   anchor (CFI), flushed the instant the app is hidden (no lost last page turn),
   and restored to the same spot on any device. On Android, the **back button**
@@ -211,7 +215,7 @@ The suite uses a fake Google. To check sync against the **real** Drive, run
 `http://localhost:5173/everyread/tests/drive_live.html` and sign in: it tries
 every operation in a temporary “Everyread test” folder.
 
-End-to-end browser suite — **648 checks, thirty-one journeys**:
+End-to-end browser suite — **682 checks, thirty-two journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -300,6 +304,10 @@ End-to-end browser suite — **648 checks, thirty-one journeys**:
   or a wrong one given), says when there is no voice for it; the sentence is
   marked without selecting it, so taps and the reader's own selection still work;
   choosing a voice; correcting how a word is said, follows into the next chapter and stops at the end of the book
+- *aloud_bar* (stubbed speech, a clock moved forward): the speed repeats the
+  sentence and is remembered; the sleep timer finishes the sentence, saves the
+  place and releases the screen; the end of a chapter, also of one split over
+  files; the bar fits a small phone in both languages and covers no other
 - *covers*: a PDF's first page is its cover, its title and author are used unless
   they are junk; PDFs already in the library get covers at launch, and damaged or
   deleted ones don't get in the way

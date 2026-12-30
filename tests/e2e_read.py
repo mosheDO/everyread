@@ -4267,7 +4267,7 @@ FAKE_SPEECH = """
     get speaking() { return !!window.speaking },
     pending: false,
     speak(u) {
-      said.push({ text: u.text.replace(/\\s+/g, ' ').trim(), lang: u.lang, voice: u.voice?.name ?? null })
+      said.push({ text: u.text.replace(/\\s+/g, ' ').trim(), lang: u.lang, voice: u.voice?.name ?? null, rate: u.rate })
       window.speaking = u
       setTimeout(() => { if (window.speaking === u) u.onstart?.({}) })
     },
@@ -4275,8 +4275,9 @@ FAKE_SPEECH = """
     cancel() { if (window.speaking) dropped.push(window.speaking); window.speaking = null } } })
   window.end = event => { const u = window.speaking; window.speaking = null; u['on' + event]?.({ error: 'synthesis-failed' }) }"""
 
-def talking_epub(title, chapters, lang='en'):
-    """The test book with other text in its (up to three) chapters."""
+def talking_epub(title, chapters, lang='en', contents=(1, 2, 3)):
+    """The test book with other text in its (up to three) chapters, of which
+    `contents` are listed in the table of contents."""
     out = io.BytesIO()
     with zipfile.ZipFile(EPUB) as src, zipfile.ZipFile(out, 'w') as dst:
         for item in src.infolist():
@@ -4289,6 +4290,9 @@ def talking_epub(title, chapters, lang='en'):
             if n:
                 data = ('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>'
                         + chapters[int(n[1]) - 1] + '</body></html>').encode()
+            if item.filename.endswith('nav.xhtml'):
+                data = re.sub(r'<li><a href="chapter(\d).*?</li>',
+                              lambda m: m[0] if int(m[1]) in contents else '', data.decode()).encode()
             dst.writestr(item, data)
     return out.getvalue()
 
@@ -4670,6 +4674,192 @@ def aloud(p):
     print(f'ALOUD: {len(PASS) - pass_before} checks passed')
 
 
+# ---------------------------------------------------------------- aloud_bar
+def aloud_bar(p):
+    """Read aloud: the bar with the speed and the sleep timer."""
+    print('\n[aloud_bar] speed and sleep timer')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    ctx = browser.new_context(viewport={'width': 360, 'height': 740}, locale='en-US')
+    ctx.add_init_script(FAKE_SPEECH)
+    # a clock that can be moved forward, and a screen lock that can be counted
+    ctx.add_init_script("""const now = Date.now; window.later = 0; Date.now = () => now() + later * 60_000
+        window.locks = 0
+        Object.defineProperty(navigator, 'wakeLock', { value: { request: async () => {
+            locks++
+            const l = new EventTarget()
+            l.release = async () => { if (l.done) return; l.done = true; locks-- }
+            return l } } })""")
+    page = ctx.new_page()
+    page.set_default_timeout(15000)
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(BASE, wait_until='networkidle')
+
+    def add_book(title, chapters, **options):
+        page.set_input_files('#file-input', {'name': title + '.epub', 'mimeType': 'application/epub+zip',
+                                             'buffer': talking_epub(title, chapters, **options)})
+        page.locator('.book-card', has_text=title).wait_for()
+        page.wait_for_timeout(300)
+    def open_book(title):
+        page.locator('.book-card', has_text=title).locator('.cover-wrap').click()
+        page.wait_for_selector('#reader-view[data-ready="1"]')
+        page.wait_for_timeout(800)
+        show_bars(page)
+        page.evaluate('() => { said.length = 0 }')
+    def close_book():
+        page.keyboard.press('Escape')
+        page.wait_for_selector('#library-view:not([hidden])')
+    def press():
+        page.evaluate("() => document.getElementById('listen-btn').click()")
+        page.wait_for_timeout(300)
+    def finish():
+        page.evaluate("() => end('end')")
+        page.wait_for_timeout(500)
+    def choose(select, value):
+        page.select_option(select, value)
+        page.wait_for_timeout(300)
+    later = lambda minutes: page.evaluate('m => { later += m }', minutes)
+    playing = lambda: page.evaluate("() => document.getElementById('listen-btn').classList.contains('playing')")
+    last = lambda: page.evaluate('said.at(-1)')
+    section = lambda: page.evaluate("() => document.querySelector('foliate-view').renderer.getContents()[0].index")
+    timer = lambda: page.evaluate("() => document.getElementById('aloud-sleep').selectedOptions[0].textContent")
+    fits = lambda: page.evaluate("""() => { const all = [...document.querySelectorAll('#aloud-bar :is(span, select)')]
+        .map(e => e.getBoundingClientRect())
+        return all.every(r => r.width > 0 && r.left >= 0 && r.right <= innerWidth) }""")
+    box = lambda sel: page.locator(sel).bounding_box()
+    above = lambda a, b: box(a)['y'] + box(a)['height'] <= box(b)['y'] + 1
+
+    text = [''.join(f'<p>Part {c}, sentence {i} is here and goes on for a while.</p>' for i in range(1, 60)) for c in 'ABC']
+    add_book('Whole', text)
+    add_book('Split', ['<p>First file.</p>', '<p>Second file.</p>', '<p>Third file.</p>'], contents=(1, 3))
+    add_book('Unlisted', ['<p>First file.</p>', '<p>Second file.</p>', '<p>Third file.</p>'], contents=())
+    add_book('עברית', ['<p>קובץ ראשון.</p>', '<p>קובץ שני.</p>', '<p>קובץ שלישי.</p>'], lang='he')
+
+    print('[aloud_bar] the bar')
+    open_book('Whole')
+    ok('no bar before reading aloud', visible(page, '#seek-bar') and not visible(page, '#aloud-bar'))
+    press()
+    ok('reading aloud shows it, above the seek bar', visible(page, '#aloud-bar') and above('#aloud-bar', '#progress-slider'))
+    ok('normal speed, no timer', last()['rate'] == 1 and timer() == 'Off', f'{last()} {timer()}')
+    choose('#aloud-sleep', 'chapter') # the widest text
+    ok('it fits on a small phone', fits())
+    page.screenshot(path=f'{SHOTS}/aloud-bar-phone.png')
+    choose('#aloud-sleep', '')
+    page.evaluate("""() => { const { doc } = document.querySelector('foliate-view').renderer.getContents()[0]
+        doc.getSelection().setBaseAndExtent(doc.querySelector('p').firstChild, 0, doc.querySelector('p').firstChild, 4) }""")
+    page.wait_for_selector('#selection-bar:not([hidden])')
+    ok('the selection bar stays clear of it', above('#selection-bar', '#aloud-bar'))
+    page.click('#sel-dismiss')
+    page.evaluate("() => { document.getElementById('sync-pill').hidden = false }")
+    ok('so does the sync button', above('#sync-pill', '#aloud-bar'))
+    page.evaluate("() => { document.getElementById('sync-pill').hidden = true }")
+    page.evaluate("() => document.querySelector('foliate-view').renderer.getContents()[0].doc.getSelection().removeAllRanges()")
+    page.evaluate("() => document.getElementById('reader-view').classList.add('immersive')")
+    page.wait_for_timeout(400)
+    ok('it hides with the other bars', not visible(page, '#aloud-bar') and playing())
+    show_bars(page)
+
+    print('[aloud_bar] speed')
+    finish()
+    before = last()
+    choose('#aloud-speed', '1.5')
+    ok('a new speed repeats the sentence', last() == {**before, 'rate': 1.5} and playing(), str(last()))
+    page.evaluate("() => document.querySelector('foliate-view').next()")
+    page.wait_for_timeout(700)
+    choose('#aloud-speed', '2')
+    ok('the same one also after a page turn', last() == {**before, 'rate': 2}, str(last()))
+    finish()
+    ok('the next sentence keeps the speed', last()['rate'] == 2 and 'sentence 3 ' in last()['text'], str(last()))
+    press()
+    ok('a pause hides the bar', not visible(page, '#aloud-bar'))
+    close_book()
+    page.reload(wait_until='networkidle')
+    page.wait_for_selector('#reader-view[data-ready="1"]') # the last book opens by itself
+    page.wait_for_timeout(800)
+    show_bars(page)
+    press()
+    ok('the speed survives a restart', last()['rate'] == 2 and page.input_value('#aloud-speed') == '2', str(last()))
+
+    print('[aloud_bar] sleep timer')
+    choose('#aloud-sleep', '15')
+    ok('it shows the time left', timer() == '15 min left', timer())
+    later(14)
+    finish()
+    ok('it goes on until then', playing())
+    press()
+    press()
+    ok('a pause does not reset it', timer() == '1 min left', timer())
+    choose('#aloud-sleep', '15')
+    ok('the same length can be chosen again', timer() == '15 min left', timer())
+    later(16)
+    page.wait_for_timeout(300)
+    ok('the sentence is not cut off', playing() and page.evaluate('() => window.speaking !== null'))
+    ok('the screen is on until then', page.evaluate('locks') == 1)
+    n, sentence = page.evaluate('said.length'), last()['text']
+    finish()
+    ok('then it stops', not playing() and page.evaluate('said.length') == n)
+    ok('and the screen may turn off', page.evaluate('locks') == 0, str(page.evaluate('locks')))
+    saved = page.evaluate("""async () => { const db = await new Promise(r => { const q = indexedDB.open('everyread'); q.onsuccess = () => r(q.result) })
+        const all = await new Promise(r => { const q = db.transaction('state').objectStore('state').getAll(); q.onsuccess = () => r(q.result) })
+        db.close(); return all.map(s => s.fraction) }""")
+    ok('the position is saved', page.evaluate(FRACTION) in saved, f'{page.evaluate(FRACTION)} {saved}')
+    press()
+    ok('starting again repeats the sentence, without a timer', last()['text'] == sentence and timer() == 'Off', f'{last()} {timer()}')
+    choose('#aloud-sleep', '30')
+    press()
+    later(31)
+    press()
+    ok('a timer that ran out during a pause is gone', timer() == 'Off', timer())
+    finish()
+    ok('and does not stop the reading', playing())
+    choose('#aloud-sleep', '60')
+    close_book()
+    open_book('Whole')
+    press()
+    ok('closing the book ends the timer', timer() == 'Off', timer())
+    close_book()
+
+    print('[aloud_bar] end of chapter')
+    open_book('Split')
+    press()
+    choose('#aloud-sleep', 'chapter')
+    finish()
+    ok('a chapter in two files is read to its end', last()['text'] == 'Second file.' and playing(), str(last()))
+    finish()
+    ok('then it stops, at the start of the next', last()['text'] == 'Second file.' and not playing() and section() == 2,
+       f'{last()} {section()}')
+    press()
+    ok('which is where it goes on, without a timer', last()['text'] == 'Third file.' and timer() == 'Off', str(last()))
+    choose('#aloud-sleep', 'chapter')
+    finish()
+    ok('the end of the book stops it as well', not playing())
+    close_book()
+    open_book('Unlisted')
+    press()
+    choose('#aloud-sleep', 'chapter')
+    finish()
+    ok('without Contents every file is a chapter', not playing() and section() == 1, str(section()))
+    close_book()
+
+    print('[aloud_bar] Hebrew')
+    page.evaluate("() => { const s = document.querySelector('#reader-lang-select'); s.value = 'he'; s.dispatchEvent(new Event('change')) }")
+    open_book('עברית')
+    press()
+    one = last()
+    ok('the speed holds for Hebrew too', one['voice'] == 'Hebrew' and one['rate'] == 2, str(one))
+    choose('#aloud-sleep', 'chapter')
+    ok('the bar is in Hebrew and fits', timer() == 'סוף הפרק' and fits(), timer())
+    page.screenshot(path=f'{SHOTS}/aloud-bar-hebrew.png')
+    page.set_viewport_size({'width': 1280, 'height': 800})
+    page.wait_for_timeout(500)
+    page.screenshot(path=f'{SHOTS}/aloud-bar-desktop.png')
+    finish()
+    ok('and it stops at the end of the chapter', not playing() and section() == 1, str(section()))
+    ok('no page errors', errors == [], str(errors[:1]))
+    browser.close()
+    print(f'ALOUD_BAR: {len(PASS) - pass_before} checks passed')
+
+
 # ---------------------------------------------------------------- errors
 def errors(p):
     """Files that can't be opened or added: the reader is told, and the rest goes on."""
@@ -4974,7 +5164,7 @@ def covers(p):
 RUN_ALONE = {'pages'}
 # started first, so that none is still running after all others ended; only an
 # order: journeys missing here run too
-SLOWEST = ['goto', 'furthest', 'contents', 'turning', 'help_pages', 'desktop', 'back', 'devices', 'finished',
+SLOWEST = ['aloud', 'goto', 'furthest', 'contents', 'turning', 'help_pages', 'desktop', 'back', 'devices', 'finished',
            'autosync', 'typography', 'resume']
 
 def slowest_first(names):
@@ -5031,7 +5221,7 @@ def main():
     global pass_before
     journeys = [desktop, mobile, upgrade, duplicates, sync, devices, autosync, furthest, signin, intake, resume,
                 language, settings, storage, turning, typography, pages, goto, contents, back, awake, days, finished, export,
-                help_pages, help_limits, visits, scripts, aloud, covers, errors]
+                help_pages, help_limits, visits, scripts, aloud, aloud_bar, covers, errors]
     wanted = ARGS.journeys
     unknown = set(wanted) - {j.__name__ for j in journeys}
     if unknown:

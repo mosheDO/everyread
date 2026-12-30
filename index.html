@@ -87,6 +87,11 @@
         <input id="progress-slider" type="range" dir="ltr" min="0" max="1000" value="0" step="1"
                aria-label="Reading position" data-i18n-aria="reading_position" />
         <button id="seek-label" type="button" title="Go to page" data-i18n-title="go_to_page"></button>
+        <!-- while reading aloud: a row above it -->
+        <div id="aloud-bar" hidden>
+          <label><span data-i18n="speed">Speed</span> <select id="aloud-speed"></select></label>
+          <label><span data-i18n="sleep_timer">Sleep timer</span> <select id="aloud-sleep"></select></label>
+        </div>
       </div>
 
       <!-- text-selection bar: save highlights & quotes -->
