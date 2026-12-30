@@ -325,7 +325,9 @@ async function clearByBook(store, bookId) {
 
 // ---------- reading stats (daily buckets) ----------
 
-const dayKey = (d = new Date()) => d.toISOString().slice(0, 10)
+/** The reader's own calendar day (not the UTC one), as YYYY-MM-DD. */
+export const dayKey = (d = new Date()) => [d.getFullYear(), d.getMonth() + 1, d.getDate()]
+  .map(n => String(n).padStart(2, '0')).join('-')
 
 /** Add reading seconds to today's bucket. */
 export async function addReadingSeconds(seconds) {
@@ -355,11 +357,11 @@ export async function listStatsDays() {
 /** Reading streak: consecutive days (ending today or yesterday) with reading. */
 export function computeStreak(days) {
   const read = new Set(days.filter(d => (d.seconds ?? 0) > 0).map(d => d.day))
-  const key = d => d.toISOString().slice(0, 10)
   const cur = new Date()
-  if (!read.has(key(cur))) cur.setDate(cur.getDate() - 1) // today not read yet
+  cur.setHours(12, 0, 0, 0) // noon exists on every day, also when the clocks change
+  if (!read.has(dayKey(cur))) cur.setDate(cur.getDate() - 1) // today not read yet
   let streak = 0
-  while (read.has(key(cur))) { streak++; cur.setDate(cur.getDate() - 1) }
+  while (read.has(dayKey(cur))) { streak++; cur.setDate(cur.getDate() - 1) }
   return streak
 }
 

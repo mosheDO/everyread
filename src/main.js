@@ -1955,7 +1955,7 @@ async function updateStatsRow() {
   if (!statsRow) return
   const days = await db.listStatsDays().catch(() => [])
   if (!days.length) { statsRow.textContent = '—'; return }
-  const today = new Date().toISOString().slice(0, 10)
+  const today = db.dayKey()
   const todaySecs = days.find(d => d.day === today)?.seconds ?? 0
   const streak = db.computeStreak(days)
   statsRow.textContent = todaySecs > 0

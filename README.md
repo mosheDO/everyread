@@ -209,7 +209,7 @@ The suite uses a fake Google. To check sync against the **real** Drive, run
 `http://localhost:5173/everyread/tests/drive_live.html` and sign in: it tries
 every operation in a temporary “Everyread test” folder.
 
-End-to-end browser suite — **592 checks, twenty-nine journeys**:
+End-to-end browser suite — **608 checks, thirty journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -272,6 +272,9 @@ End-to-end browser suite — **592 checks, twenty-nine journeys**:
   double-tapped arrow, and while a book is still loading
 - *awake*: the screen lock is held while reading and released when idle, closed
   or refused
+- *days* (fake clock): reading time counts for the reader's own day, in Israel
+  after midnight and in New York in the evening; streaks continue over midnight
+  and over clock changes
 - *finished*: the Finished section — marking by hand, reading to the end,
   folding and searching
 - *export*: author names in every form an EPUB can give them, repair of ones
