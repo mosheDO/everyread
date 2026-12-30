@@ -211,7 +211,7 @@ The suite uses a fake Google. To check sync against the **real** Drive, run
 `http://localhost:5173/everyread/tests/drive_live.html` and sign in: it tries
 every operation in a temporary “Everyread test” folder.
 
-End-to-end browser suite — **634 checks, thirty-one journeys**:
+End-to-end browser suite — **648 checks, thirty-one journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -255,7 +255,9 @@ End-to-end browser suite — **634 checks, thirty-one journeys**:
   and a phone-width layout check in both languages
 - *storage*: imports land in OPFS and survive a reload, legacy blob libraries
   migrate at launch and still open (including FB2, which needs its file name),
-  deleting frees the file, and everything works when OPFS is unavailable
+  deleting frees the file, takes everything of the book or (when it fails)
+  nothing, files left by a crash are cleaned up at launch, and everything works
+  when OPFS is unavailable
 - *turning* (Pixel 7 emulation): real touch gestures — slow, wobbly and quick
   taps, flicks, paused and cancelled swipes — each turn exactly one page (or
   none); the first-time guide; right-to-left books; reduced motion;
@@ -295,7 +297,8 @@ End-to-end browser suite — **634 checks, thirty-one journeys**:
   that code runs, neither when the book is added nor when it is read
 - *aloud* (stubbed speech): read aloud starts at the page in view, pauses and
   resumes, speaks whole sentences in the book's language (English, Hebrew, none
-  or a wrong one given), says when there is no voice for it;
+  or a wrong one given), says when there is no voice for it; the sentence is
+  marked without selecting it, so taps and the reader's own selection still work;
   choosing a voice; correcting how a word is said, follows into the next chapter and stops at the end of the book
 - *covers*: a PDF's first page is its cover, its title and author are used unless
   they are junk; PDFs already in the library get covers at launch, and damaged or
@@ -354,7 +357,9 @@ index.html
 IndexedDB holds the metadata, reading state and a pointer to each file.
 Libraries from before OPFS migrate in the background at launch — a blob is
 replaced only once its copy is verified. Browsers that can't write OPFS from
-a page keep using IndexedDB blobs. `navigator.storage.persist()` is requested
+a page keep using IndexedDB blobs. A book is deleted in one transaction, then its
+file; a file that a crash left without a book is removed at a later launch, once
+it is a day old. `navigator.storage.persist()` is requested
 to prevent eviction. Migration is one-way: `getFile` in `src/db.js` must keep
 reading both forms, and builds from before OPFS can't open migrated books.
 

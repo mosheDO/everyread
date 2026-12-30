@@ -1037,6 +1037,11 @@ export class Paginator extends HTMLElement {
     async scrollToAnchor(anchor, select) {
         return this.#scrollToAnchor(anchor, select ? 'selection' : 'navigation')
     }
+    // EVERYREAD PATCH: scroll there and leave the reader's selection as it is
+    // (scrollToAnchor() selects the anchor, or else clears the selection)
+    async showAnchor(anchor) {
+        return this.#scrollToAnchor(anchor)
+    }
     async #scrollToAnchor(anchor, reason = 'anchor') {
         this.#anchor = anchor
         const rects = uncollapse(anchor)?.getClientRects?.()

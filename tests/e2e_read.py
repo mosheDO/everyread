@@ -16,7 +16,7 @@ import argparse, io, json, os, re, subprocess, sys, time, zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import parse_qs, urlsplit
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
 _args = argparse.ArgumentParser(description='Everyread browser tests')
 _args.add_argument('base_url', nargs='?', default='http://localhost:4173')
@@ -2155,6 +2155,112 @@ FB2 = """<?xml version="1.0" encoding="UTF-8"?>
 <body><section><title><p>One</p></title><p>fb2 legacy payload</p></section></body>
 </FictionBook>"""
 
+# how many rows each store holds per book, highlights and all
+BOOK_ROWS = """() => new Promise((res, rej) => {
+    const req = indexedDB.open('everyread')
+    req.onsuccess = () => {
+        const db = req.result
+        const stores = ['books', 'files', 'state', 'annotations', 'bookmarks', 'translations']
+        const t = db.transaction(stores, 'readonly')
+        const out = {}
+        for (const name of stores) t.objectStore(name).getAll().onsuccess = e => {
+            for (const r of e.target.result) {
+                const id = r.bookId ?? r.id
+                out[id] = { ...out[id], [name]: (out[id]?.[name] ?? 0) + 1 }
+            }
+        }
+        t.oncomplete = () => { db.close(); res(out) }
+        t.onerror = () => rej(t.error)
+    }
+})"""
+
+def deleting(browser):
+    """Deleting a book takes everything of it or, when that fails, nothing."""
+    ctx = browser.new_context(locale='en-US')
+    page = ctx.new_page()
+    page.set_default_timeout(20000)
+    page.on('dialog', lambda d: d.accept())
+    page.goto(BASE, wait_until='networkidle')
+    page.evaluate("() => localStorage.setItem('everyread-auto-resume', '0')")
+    for i, path in enumerate((EPUB, HEBREW), 1):
+        page.set_input_files('#file-input', path)
+        page.wait_for_function('n => document.querySelectorAll(".book-card").length === n', arg=i)
+    # the first book listed is the one to delete; both get two rows of everything
+    page.evaluate("""() => new Promise((res, rej) => {
+        const req = indexedDB.open('everyread')
+        req.onsuccess = () => {
+            const db = req.result
+            const t = db.transaction(['books', 'state', 'annotations', 'bookmarks', 'translations'], 'readwrite')
+            t.objectStore('books').getAllKeys().onsuccess = e => {
+                for (const bookId of e.target.result) {
+                    t.objectStore('state').put({ bookId, fraction: 0.1, updatedAt: 1 })
+                    for (const store of ['annotations', 'bookmarks', 'translations'])
+                        for (const n of [1, 2])
+                            t.objectStore(store).put({ id: `${bookId}-${n}`, bookId, createdAt: n,
+                                cfi: 'epubcfi(/6/2)', text: 'x', out: 'x' })
+                }
+            }
+            t.oncomplete = () => { db.close(); res() }
+            t.onerror = () => rej(t.error)
+        }
+    })""")
+    page.reload(wait_until='networkidle')
+    before = page.evaluate(BOOK_ROWS)
+    files = page.evaluate(STORED_FILES)['files']
+    whole = {'books': 1, 'files': 1, 'state': 1, 'annotations': 2, 'bookmarks': 2, 'translations': 2}
+    assert len(before) == 2 and all(r == whole for r in before.values()), before
+
+    # the deletion fails half-way
+    page.evaluate("""() => {
+        const real = IDBObjectStore.prototype.delete
+        IDBObjectStore.prototype.delete = function (key) {
+            const req = real.call(this, key)
+            if (this.name === 'state') { this.transaction.abort(); window.__aborted = true }
+            return req
+        }
+    }""")
+    page.locator('.book-card').first.hover()
+    page.locator('.card-delete').first.click()
+    page.wait_for_function('() => window.__aborted')
+    page.wait_for_timeout(300)
+    page.reload(wait_until='networkidle')
+    after = page.evaluate(BOOK_ROWS)
+    ok('a deletion that fails half-way leaves the book whole',
+       after == before and page.evaluate(STORED_FILES)['files'] == files
+       and page.locator('.book-card').count() == 2, str(after))
+
+    page.locator('.book-card').first.hover()
+    page.locator('.card-delete').first.click()
+    page.wait_for_function('() => document.querySelectorAll(".book-card").length === 1')
+    after = page.evaluate(BOOK_ROWS)
+    ok('deleting a book takes everything of it, and nothing of another book',
+       len(after) == 1 and all(before[k] == v for k, v in after.items())
+       and set(page.evaluate(STORED_FILES)['files']) == set(after), str(after))
+
+    # files a crash left without a book, one of them just written (an import in another tab)
+    page.evaluate("""async () => {
+        const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('books')
+        for (const name of ['left-old', 'left-new']) {
+            const out = await (await dir.getFileHandle(name, { create: true })).createWritable()
+            await out.write('left behind')
+            await out.close()
+        }
+    }""")
+    # every file but left-new looks two days old
+    ctx.add_init_script("""
+        const real = Object.getOwnPropertyDescriptor(File.prototype, 'lastModified').get
+        Object.defineProperty(File.prototype, 'lastModified', { configurable: true,
+            get() { return real.call(this) - (this.name === 'left-new' ? 0 : 2 * 864e5) } })""")
+    page.reload(wait_until='networkidle')
+    try:
+        page.wait_for_function("async () => !('left-old' in (await (%s)()).files)" % STORED_FILES, timeout=5000)
+    except PlaywrightTimeout:
+        pass # reported below
+    left = set(page.evaluate(STORED_FILES)['files'])
+    ok('a book file left behind by a crash is cleaned up at launch',
+       left == {'left-new', *after}, str(left))
+    ctx.close()
+
 def storage(p):
     """Book files live in OPFS; legacy IndexedDB blobs migrate at launch;
     browsers without OPFS keep working from IndexedDB."""
@@ -2251,6 +2357,9 @@ def storage(p):
     page.wait_for_selector('#reader-view[data-ready]')
     page.wait_for_function("() => (%s)().includes('Chapter 1')" % READER_TEXT)
     ok('without OPFS, import and reading still work', True)
+    ctx.close()
+
+    deleting(browser)
 
     browser.close()
     print(f'STORAGE: {len(PASS) - pass_before} checks passed')
@@ -4214,8 +4323,23 @@ def aloud(p):
     last = lambda: said()[-1]['text']
     where = lambda: page.evaluate("""() => { const r = document.querySelector('foliate-view').renderer
         return [r.getContents()[0].index, r.page] }""")
-    marked = lambda: page.evaluate("""() => document.querySelector('foliate-view').renderer
-        .getContents()[0].doc.getSelection().toString().replace(/\\s+/g, ' ').trim()""")
+    # the sentence under the drawn mark: the one that covers the same lines
+    marked = lambda: page.evaluate("""() => {
+        const { doc, overlayer } = document.querySelector('foliate-view').renderer.getContents()[0]
+        const marks = overlayer.element.querySelectorAll('.er-spoken')
+        if (marks.length !== 1) return marks.length ? 'several marks' : ''
+        const drawn = [...marks[0].children].map(r => ['x', 'y', 'width'].map(a => +r.getAttribute(a)))
+        for (const p of doc.querySelectorAll('p')) {
+          const node = p.firstChild
+          if (node?.nodeType !== 3) continue
+          for (const { segment, index } of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(node.data)) {
+            const r = doc.createRange(); r.setStart(node, index); r.setEnd(node, index + segment.trimEnd().length)
+            const lines = [...r.getClientRects()].map(l => [l.left, l.top, l.width])
+            if (lines.length && lines.length === drawn.length
+                && lines.every((l, i) => l.every((n, j) => Math.abs(n - drawn[i][j]) < 8))) return segment.trim() } }
+        return 'something else' }""")
+    selected = lambda: page.evaluate("""() => document.querySelector('foliate-view').renderer
+        .getContents()[0].doc.getSelection().toString()""")
     def finish(event='end'):
         page.evaluate('e => end(e)', event)
         page.wait_for_timeout(700)
@@ -4254,14 +4378,60 @@ def aloud(p):
     ok('it is a whole sentence', last().startswith('Sentence ') and last().endswith('fill up.'), last())
     ok('the page stays', where() == at, f'{at} -> {where()}')
     ok('the sentence is marked', marked() == expected, marked())
+    ok('it is not selected, so the selection bar stays away', selected() == '' and not visible(page, '#selection-bar'),
+       selected())
     number = int(expected.split()[1])
     finish()
     ok('the next sentence follows', last().startswith(f'Sentence {number + 1} '), last())
+
+    ok('and the mark moves on to it', marked() == last(), marked())
+
+    print('[aloud] touching the page meanwhile')
+    before = where()
+    page.mouse.click(740, 400)
+    page.wait_for_timeout(600)
+    ok('a tap on the edge turns the page', where()[1] == before[1] + 1, f'{before} -> {where()}')
+    page.mouse.click(160, 400)
+    page.wait_for_timeout(600)
+    ok('and back', where() == before, f'{before} -> {where()}')
+    bars = lambda: not page.locator('#reader-view.immersive').count()
+    shown = bars()
+    page.mouse.click(450, 400)
+    page.wait_for_timeout(400)
+    ok('a tap in the middle toggles the bars', bars() != shown)
+    page.mouse.click(450, 400)
+    page.wait_for_timeout(400)
+    # the reader's own selection, on this page
+    page.evaluate("""() => { const v = document.querySelector('foliate-view'), { doc } = v.renderer.getContents()[0]
+        const r = v.lastLocation.range, node = [...doc.querySelectorAll('p')].find(p => r.intersectsNode(p)
+          && r.comparePoint(p.firstChild, 0) === 0).firstChild
+        doc.getSelection().setBaseAndExtent(node, 0, node, 8) }""")
+    page.wait_for_timeout(400)
+    ok('selecting text opens the selection bar', selected() == 'Sentence' and visible(page, '#selection-bar'), selected())
+    finish()
+    ok('the next sentence leaves that selection alone', selected() == 'Sentence' and visible(page, '#selection-bar'), selected())
+    page.evaluate("() => document.querySelector('foliate-view').renderer.getContents()[0].doc.getSelection().removeAllRanges()")
+    page.wait_for_timeout(300)
+    # a saved highlight under the mark
+    tapped = page.evaluate("""async () => { const v = document.querySelector('foliate-view')
+        const { doc, index, overlayer } = v.renderer.getContents()[0]
+        if (!overlayer.element.querySelector('.er-spoken rect')) return 'no mark'
+        const r = doc.createRange(), texts = [...doc.querySelectorAll('p')].map(p => p.firstChild)
+        r.setStart(texts[0], 0); r.setEnd(texts.at(-1), texts.at(-1).length)
+        const value = v.getCFI(index, r)
+        await v.addAnnotation({ value, kind: 'quote', color: 'yellow' })
+        end('end'); await new Promise(r => setTimeout(r, 300)) // the mark is drawn again, on top
+        const n = overlayer.element.querySelector('.er-spoken rect'), num = a => +n.getAttribute(a)
+        const hit = overlayer.hitTest({ x: num('x') + num('width') / 2, y: num('y') + num('height') / 2 })[0]
+        await v.deleteAnnotation({ value })
+        return hit === value ? 'highlight' : String(hit) }""")
+    ok('a saved highlight under the mark can still be tapped', tapped == 'highlight', tapped)
 
     print('[aloud] pause')
     paused = last()
     press()
     ok('pause stops', not playing() and page.evaluate('() => window.speaking === null'))
+    ok('and removes the mark', marked() == '', marked())
     press()
     ok('play repeats the interrupted sentence', last() == paused and playing(), last())
     press()
@@ -4315,11 +4485,13 @@ def aloud(p):
     finish()
     page.wait_for_timeout(500)
     ok('the end of the book stops it', not playing() and len(said()) == n, str(said()[n:]))
+    ok('and leaves no mark', marked() == '', marked())
     go(1)
     press()
     n = len(said())
     finish('error')
     ok('a speech error stops it', not playing() and len(said()) == n)
+    ok('and removes the mark too', marked() == '', marked())
     ok('English book, English voice', said()[-1]['lang'] == 'en' and said()[-1]['voice'] == 'English', str(said()[-1]))
     close_book()
 

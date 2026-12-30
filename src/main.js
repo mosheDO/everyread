@@ -1213,6 +1213,7 @@ function stopTTS() {
   ttsRun++
   utterance = null
   updateListenBtn()
+  engine?.clearSpoken?.()
   try { speechSynthesis?.cancel?.() } catch { /* noop */ }
 }
 
@@ -2127,6 +2128,8 @@ maybeAutoResume()
   .then(() => refreshSyncPill())
   .then(() => db.migrateFilesToOpfs())
   .catch(e => console.error('everyread: moving books to OPFS failed', e))
+  .then(() => db.removeOrphanFiles())
+  .catch(e => console.error('everyread: removing leftover files failed', e))
   .then(() => db.backfillHashes())
   .catch(() => {})
   .then(() => addMissingPdfCovers())
