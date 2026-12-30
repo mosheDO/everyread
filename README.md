@@ -211,7 +211,7 @@ The suite uses a fake Google. To check sync against the **real** Drive, run
 `http://localhost:5173/everyread/tests/drive_live.html` and sign in: it tries
 every operation in a temporary “Everyread test” folder.
 
-End-to-end browser suite — **648 checks, thirty-one journeys**:
+End-to-end browser suite — **654 checks, thirty-one journeys**:
 
 - *desktop* (1280×900): import EPUB → metadata → render → footnote popup →
   page numbers (seek bar + printed footer) → keyboard + mouse-wheel paging →
@@ -231,7 +231,8 @@ End-to-end browser suite — **648 checks, thirty-one journeys**:
 - *sync*: a stubbed Google sign-in + fake in-memory Drive prove the full
   round-trip — back up the library, wipe the device, restore it with
   reading positions intact; removing a book from the device only or from
-  Drive too, and what happens when Drive fails
+  Drive too, and what happens when Drive fails; a large book goes on after a lost
+  connection, and a folder that Drive lists in several pages is read whole
 - *devices*: two devices share one Drive — the furthest reading position wins
   whichever device backs up last, highlights and bookmarks of both are kept,
   and a deleted highlight stays deleted
