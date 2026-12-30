@@ -211,6 +211,17 @@ export async function getBook(id) {
   return tx('books', 'readonly', s => s.get(id))
 }
 
+/** Change part of a book's record. A book deleted meanwhile stays deleted;
+ *  returns whether it was still there. */
+export async function updateBook(id, patch) {
+  const before = await tx('books', 'readwrite', s => {
+    const req = s.get(id)
+    req.onsuccess = () => { if (req.result) s.put({ ...req.result, ...patch }) }
+    return req
+  })
+  return !!before
+}
+
 export async function getFile(id) {
   const row = await tx('files', 'readonly', s => s.get(id))
   if (!row?.opfs) return row?.blob ?? null

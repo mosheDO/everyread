@@ -5,7 +5,43 @@ import * as pdfjs from 'pdfjs-dist'
 // Vite: give the pdf.js worker a stable asset URL (also precached by the PWA build).
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { tf } from '../i18n.js'
+import { pdfTitle, textOf } from '../names.js'
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
+
+const COVER_WIDTH = 400, COVER_MAX_HEIGHT = 1200
+
+/** What the library shows of a PDF: { title, author, cover }, each null when
+ *  there is none. Throws when the file can't be opened (damaged, or it needs
+ *  a password). */
+export async function readPdfInfo(file) {
+  const loading = pdfjs.getDocument({ data: await file.arrayBuffer() })
+  try {
+    const doc = await loading.promise
+    const { info } = await doc.getMetadata().catch(() => ({}))
+    const cover = await drawCover(doc).catch(e => {
+      console.warn('everyread: could not draw a PDF cover', e)
+      return null
+    })
+    return { title: pdfTitle(info?.Title), author: textOf(info?.Author).trim() || null, cover }
+  } finally {
+    await loading.destroy() // its worker too
+  }
+}
+
+async function drawCover(doc) {
+  const page = await doc.getPage(1)
+  const { width, height } = page.getViewport({ scale: 1 })
+  const viewport = page.getViewport({ scale: Math.min(COVER_WIDTH / width, COVER_MAX_HEIGHT / height) })
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.floor(viewport.width))
+  canvas.height = Math.max(1, Math.floor(viewport.height))
+  try {
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise
+    return await new Promise(done => canvas.toBlob(done, 'image/jpeg', 0.85))
+  } finally {
+    canvas.width = canvas.height = 0 // iOS frees canvas memory late
+  }
+}
 
 const clampPage = (n, total) => Math.min(Math.max(1, n | 0), total)
 const clampScale = s => Math.min(4, Math.max(0.4, s))
@@ -388,8 +424,6 @@ export async function createPdfReader({ container, file, page = 1, theme, onPage
 
   return {
     engineKind: 'pdf',
-    metadata: { title: doc?._pdfInfo?.Title || null, author: null },
-    async getCover() { return null },
     getTOC,
     // ---- full-text search (same contract as the foliate engine) ----
     search: query => searchPdf(query),

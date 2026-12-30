@@ -4829,6 +4829,147 @@ def errors(p):
     print(f'ERRORS: {len(PASS) - pass_before} checks passed')
 
 
+def titled_pdf(title=None, author=None, colour='1 0 0'):
+    """One page filled with a colour, with the given title and author."""
+    fill = f'{colour} rg 0 0 300 400 re f'
+    info = ''.join(f'/{k} ({v}) ' for k, v in (('Title', title), ('Author', author)) if v is not None)
+    objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R >>',
+            f'<< /Length {len(fill)} >>\nstream\n{fill}\nendstream', f'<< {info}>>']
+    out, at = b'%PDF-1.4\n', []
+    for n, o in enumerate(objs, 1):
+        at.append(len(out))
+        out += f'{n} 0 obj\n{o}\nendobj\n'.encode()
+    xref = len(out)
+    out += b'xref\n0 6\n0000000000 65535 f \n' + b''.join(f'{a:010d} 00000 n \n'.encode() for a in at)
+    return out + f'trailer\n<< /Size 6 /Root 1 0 R /Info 5 0 R >>\nstartxref\n{xref}\n%%EOF'.encode()
+
+# the colour in the middle of an element's cover image; null without one
+COVER_COLOUR = """async sel => {
+    const img = document.querySelector(sel + ' img')
+    if (!img) return null
+    await img.decode()
+    const c = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d')
+    c.drawImage(img, img.naturalWidth / 2, img.naturalHeight / 2, 1, 1, 0, 0, 1, 1)
+    const [r, g, b] = c.getImageData(0, 0, 1, 1).data
+    return r > 200 && g < 60 && b < 60 ? 'red' : b > 200 && r < 60 && g < 60 ? 'blue' : [r, g, b].join()
+}"""
+
+def covers(p):
+    print('\nCOVERS: PDF covers, titles and authors')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    # no service worker: it fetches every file of the app in advance
+    ctx = browser.new_context(viewport={'width': 1280, 'height': 900}, locale='en-US', service_workers='block')
+    ctx.add_init_script("""localStorage.setItem('everyread-guide-seen', '1')
+        localStorage.setItem('everyread-auto-resume', '0')""")
+    page = ctx.new_page()
+    page.set_default_timeout(15000)
+    page_errors, asked = [], []
+    page.on('pageerror', lambda e: page_errors.append(str(e)))
+    page.on('request', lambda r: asked.append(r.url))
+    pdf_js = lambda: [u for u in asked if 'pdf' in u.rsplit('/', 1)[-1]]
+    page.goto(BASE, wait_until='networkidle')
+    card = lambda title: page.locator('.book-card', has=page.get_by_text(title, exact=True))
+    def add(*files):
+        page.set_input_files('#file-input', [
+            {'name': n, 'mimeType': 'application/pdf', 'buffer': data} for n, data in files])
+    def colour(title):
+        return page.evaluate(COVER_COLOUR, f'.book-card[data-id="{card(title).get_attribute("data-id")}"]')
+
+    page.set_input_files('#file-input', EPUB)
+    card('Everyread Test Book').wait_for()
+    ok('an EPUB does not load pdf.js', pdf_js() == [], str(pdf_js()))
+
+    # -- new PDFs --
+    add(('scan-1.pdf', titled_pdf('A Fine Title', 'Ann Author')))
+    card('A Fine Title').wait_for()
+    ok('and a PDF does', pdf_js() != [])
+    ok('the first page is the cover', colour('A Fine Title') == 'red', colour('A Fine Title'))
+    ok('the author is shown', card('A Fine Title').locator('.book-author').inner_text() == 'Ann Author')
+    junk = [None, '', '  ', '12-34', 'untitled', 'Untitled-3', 'Document1', 'PowerPoint Presentation',
+            'Microsoft Word - thesis', 'thesis final.DOCX', 'cover.indd']
+    add(*[(f'junk {i}.pdf', titled_pdf(title, colour=f'0 0 {1 - i / 1000}')) for i, title in enumerate(junk)])
+    card(f'junk {len(junk) - 1}').wait_for()
+    ok('a junk title gives way to the file name', all(card(f'junk {i}').count() == 1 for i in range(len(junk))))
+    real = ['Documentation', 'Untold Stories', 'Book of Hours', 'Node.js']
+    add(*[(f'real {i}.pdf', titled_pdf(title, colour=f'0 {i / 1000} 1')) for i, title in enumerate(real)])
+    card(real[-1]).wait_for()
+    ok('a real title that looks like one stays', all(card(title).count() == 1 for title in real))
+    add(('torn.pdf', b'%PDF-1.7 torn'), ('after.pdf', titled_pdf(colour='0 0 .99')))
+    card('after').wait_for()
+    ok('a damaged PDF is added with the badge', card('torn').locator('.format-badge').count() == 1)
+    ok('and does not stop the next one', colour('after') == 'blue')
+
+    # -- PDFs from before there were covers --
+    page.evaluate("""([red, blue]) => new Promise((done, fail) => {
+        const open = indexedDB.open('everyread')
+        open.onsuccess = () => {
+            const t = open.result.transaction(['books', 'files', 'state'], 'readwrite')
+            for (const s of ['books', 'files', 'state']) t.objectStore(s).clear()
+            const add = (id, addedAt, bytes) => {
+                const blob = new Blob([new Uint8Array(bytes)], { type: 'application/pdf' })
+                t.objectStore('books').put({ id, title: id, author: '', format: 'pdf', size: blob.size, addedAt, cover: null })
+                t.objectStore('files').put({ id, blob })
+            }
+            add('gone', 4, blue) // the newest goes first
+            add('bad', 3, [37, 80, 68, 70])
+            add('old-red', 2, red)
+            add('old-blue', 1, blue)
+            t.objectStore('state').put({ bookId: 'old-red', fraction: .5, updatedAt: Date.now() })
+            t.oncomplete = () => { open.result.close(); done() }
+            t.onerror = () => fail(t.error)
+        }
+    })""", [list(titled_pdf('Other Title', 'Other')), list(titled_pdf(colour='0 0 1'))])
+    # one book is deleted at the worst moment: its page is drawn, its cover not yet saved
+    page.add_init_script("""
+        const toBlob = HTMLCanvasElement.prototype.toBlob
+        let first = !sessionStorage.deleted
+        HTMLCanvasElement.prototype.toBlob = function (done, ...rest) {
+            if (!first) return toBlob.call(this, done, ...rest)
+            first = false
+            sessionStorage.deleted = 1
+            toBlob.call(this, blob => {
+                const open = indexedDB.open('everyread')
+                open.onsuccess = () => {
+                    const t = open.result.transaction('books', 'readwrite')
+                    t.objectStore('books').delete('gone')
+                    t.oncomplete = () => { open.result.close(); done(blob) }
+                }
+            }, ...rest)
+        }""")
+    BOOKS = """() => new Promise(done => {
+        const open = indexedDB.open('everyread')
+        open.onsuccess = () => {
+            const all = open.result.transaction('books').objectStore('books').getAll()
+            all.onsuccess = () => { open.result.close()
+                done(Object.fromEntries(all.result.map(b => [b.id, [b.title, b.author, !!b.cover, b.coverTries ?? 0]]))) }
+        }
+    })"""
+    page.reload(wait_until='networkidle')
+    page.wait_for_selector('.book-card[data-id="old-blue"] img')
+    ok('PDFs in the library get their covers at launch', [colour('old-red'), colour('old-blue')] == ['red', 'blue'])
+    ok('also in the continue banner', page.evaluate(COVER_COLOUR, '#continue-reading') == 'red')
+    books = page.evaluate(BOOKS)
+    ok('their titles stay', books['old-red'][:2] == ['old-red', ''], str(books['old-red']))
+    ok('a damaged one keeps the badge', card('bad').locator('.format-badge').count() == 1)
+    ok('a book deleted meanwhile stays deleted', page.evaluate('() => sessionStorage.deleted') == '1' and 'gone' not in books)
+    page.screenshot(path=f'{SHOTS}/covers.png')
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.screenshot(path=f'{SHOTS}/covers-phone.png')
+
+    page.reload(wait_until='networkidle')
+    page.wait_for_function(f"async () => (await ({BOOKS})()).bad[3] === 2")
+    ok('covers are kept', colour('old-red') == 'red' and page.evaluate(BOOKS)['old-red'][3] == 1)
+    page.wait_for_timeout(500)
+    asked.clear()
+    page.reload(wait_until='networkidle')
+    page.wait_for_timeout(2500)
+    ok('a damaged PDF is not tried for ever', pdf_js() == [] and page.evaluate(BOOKS)['bad'][3] == 2, str(pdf_js()))
+    ok('no page errors', page_errors == [], str(page_errors[:1]))
+    browser.close()
+    print(f'COVERS: {len(PASS) - pass_before} checks passed')
+
+
 # measures how quick page turns are: other browsers on the same cores would disturb it
 RUN_ALONE = {'pages'}
 # started first, so that none is still running after all others ended; only an
@@ -4890,7 +5031,7 @@ def main():
     global pass_before
     journeys = [desktop, mobile, upgrade, duplicates, sync, devices, autosync, furthest, signin, intake, resume,
                 language, settings, storage, turning, typography, pages, goto, contents, back, awake, days, finished, export,
-                help_pages, help_limits, visits, scripts, aloud, errors]
+                help_pages, help_limits, visits, scripts, aloud, covers, errors]
     wanted = ARGS.journeys
     unknown = set(wanted) - {j.__name__ for j in journeys}
     if unknown:
