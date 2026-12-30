@@ -52,6 +52,16 @@ The upstream README states the API is unstable and recommends vendoring/submodul
    `getVisibleRange()` ignores them too, except on a page that holds nothing
    else (it used to fall back to the start of the chapter).
 
+6. `tts.js` (marked `EVERYREAD PATCH`) — read aloud from the page in view:
+   - `from(page)` is rewritten: it resumes the last sentence if that begins on
+     the page, else takes the first sentence that does, else starts at the
+     page's first word. Upstream threw when no block matched, and spoke the
+     whole block, from an earlier page, when no segment began on the page.
+   - `resume()` uses the block as it was loaded, since `from()` may have cut it.
+   - Text before a mark is also removed when the mark comes first in its element.
+   - All nodes of a block are spoken, not only the first.
+   - A missing or invalid language ("en_US") no longer makes `Intl.Segmenter` throw.
+
 ## Scripts in books
 
 Not a patch, but the vendored code depends on it: `paginator.js` and

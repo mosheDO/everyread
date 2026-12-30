@@ -481,6 +481,10 @@ def desktop(p):
     ok('highlight persists after closing and reopening the book', True)
 
     print('[desktop] read aloud (TTS)')
+    # this browser has no voices: its engine fails at once, which stops reading.
+    # Pretend it is speaking; what is spoken is checked in "aloud".
+    page.evaluate("""() => { speechSynthesis.speak = () => {}
+        Object.defineProperty(speechSynthesis, 'speaking', { get: () => true }) }""")
     page.keyboard.press('Escape')   # close sheet
     page.wait_for_timeout(300)
     show_bars(page)
@@ -3980,6 +3984,360 @@ def scripts(p):
     print(f'SCRIPTS: {len(PASS) - pass_before} checks passed')
 
 
+# ---------------------------------------------------------------- aloud
+FAKE_SPEECH = """
+  localStorage.setItem('everyread-guide-seen', '1')
+  window.said = []; window.speaking = null; window.dropped = []
+  window.voices = [
+    { name: 'English', lang: 'en-US', localService: true },
+    { name: 'Hebrew online', lang: 'he-IL', localService: false },
+    { name: 'Hebrew', lang: 'iw_IL', localService: true }].map(v => ({ ...v, voiceURI: 'uri:' + v.name }))
+  window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text } }
+  Object.defineProperty(window, 'speechSynthesis', { value: {
+    getVoices: () => voices,
+    get speaking() { return !!window.speaking },
+    pending: false,
+    speak(u) {
+      said.push({ text: u.text.replace(/\\s+/g, ' ').trim(), lang: u.lang, voice: u.voice?.name ?? null })
+      window.speaking = u
+      setTimeout(() => { if (window.speaking === u) u.onstart?.({}) })
+    },
+    // like a browser: the cancelled utterance reports its end later
+    cancel() { if (window.speaking) dropped.push(window.speaking); window.speaking = null } } })
+  window.end = event => { const u = window.speaking; window.speaking = null; u['on' + event]?.({ error: 'synthesis-failed' }) }"""
+
+def talking_epub(title, chapters, lang='en'):
+    """The test book with other text in its (up to three) chapters."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(EPUB) as src, zipfile.ZipFile(out, 'w') as dst:
+        for item in src.infolist():
+            data = src.read(item)
+            if item.filename.endswith('content.opf'):
+                text = data.decode().replace('Everyread Test Book', title)
+                data = re.sub(r'<dc:language>.*?</dc:language>',
+                              f'<dc:language>{lang}</dc:language>' if lang else '', text).encode()
+            n = re.search(r'chapter(\d)\.xhtml$', item.filename)
+            if n:
+                data = ('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>'
+                        + chapters[int(n[1]) - 1] + '</body></html>').encode()
+            dst.writestr(item, data)
+    return out.getvalue()
+
+def aloud(p):
+    """Read aloud: from the page being read, sentence by sentence, in the book's language."""
+    print('\n[aloud] read aloud')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    ctx = browser.new_context(viewport={'width': 900, 'height': 800}, locale='en-US')
+    ctx.add_init_script(FAKE_SPEECH)
+    page = ctx.new_page()
+    page.set_default_timeout(15000)
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(BASE, wait_until='networkidle')
+
+    def open_book(title, data):
+        page.set_input_files('#file-input', data if isinstance(data, str) else
+                             {'name': title + '.epub', 'mimeType': 'application/epub+zip', 'buffer': data})
+        card = page.locator('.book-card', has_text=title)
+        card.wait_for()
+        page.wait_for_timeout(300)
+        card.locator('.cover-wrap').click()
+        page.wait_for_selector('#reader-view[data-ready="1"]')
+        page.wait_for_timeout(1200)
+        page.evaluate('() => { said.length = 0 }')
+    def close_book():
+        page.keyboard.press('Escape')
+        page.wait_for_selector('#library-view:not([hidden])')
+    press = lambda: (page.evaluate("() => document.getElementById('listen-btn').click()"), page.wait_for_timeout(500))
+    playing = lambda: page.evaluate("() => document.getElementById('listen-btn').classList.contains('playing')")
+    said = lambda: page.evaluate('said')
+    last = lambda: said()[-1]['text']
+    where = lambda: page.evaluate("""() => { const r = document.querySelector('foliate-view').renderer
+        return [r.getContents()[0].index, r.page] }""")
+    marked = lambda: page.evaluate("""() => document.querySelector('foliate-view').renderer
+        .getContents()[0].doc.getSelection().toString().replace(/\\s+/g, ' ').trim()""")
+    def finish(event='end'):
+        page.evaluate('e => end(e)', event)
+        page.wait_for_timeout(700)
+    def turn(key='ArrowRight', times=1):
+        for _ in range(times):
+            page.keyboard.press(key)
+            page.wait_for_timeout(500)
+    def go(section, last_page=False):
+        page.evaluate("""async ([index, end]) => document.querySelector('foliate-view').renderer
+            .goTo({ index, anchor: end ? () => 1 : () => 0 })""", [section, last_page])
+        page.wait_for_timeout(600)
+    # sentences (text, begins on the page in view), measured on the screen
+    SENTENCES = """() => { const doc = document.querySelector('foliate-view').renderer.getContents()[0].doc
+        const x0 = doc.defaultView.frameElement.getBoundingClientRect().left, out = []
+        for (const p of doc.querySelectorAll('p')) {
+          const node = p.firstChild
+          for (const { segment, index } of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(node.data)) {
+            const r = doc.createRange(); r.setStart(node, index); r.setEnd(node, index + 1)
+            const x = r.getBoundingClientRect().left + x0
+            out.push([segment.trim(), x >= 0 && x < innerWidth]) } }
+        return out }"""
+    first_here = lambda: next(t for t, here in page.evaluate(SENTENCES) if here)
+
+    filler = 'with quite a few more words in it so that a line is never enough and pages fill up'
+    many = ''.join('<p>' + ' '.join(f'Sentence {i * 3 + k} of the talk goes on {filler}.' for k in range(3)) + '</p>'
+                   for i in range(40))
+    endless = '<p>Endless ' + ' '.join(f'word{i}' for i in range(1500)) + ' done.</p>'
+    second = '<p>Before it ends. <em>Emphasis starts here</em> and goes on. A <b>W</b>ord in two parts.</p>'
+    open_book('Talking', talking_epub('Talking', [many + endless, second, '<p>The very last words.</p>']))
+
+    print('[aloud] starts at the page')
+    turn(times=2)
+    at, expected = where(), first_here()
+    press()
+    ok('starts with the first sentence that begins on this page', last() == expected, f'{last()[:40]!r} / {expected[:40]!r}')
+    ok('it is a whole sentence', last().startswith('Sentence ') and last().endswith('fill up.'), last())
+    ok('the page stays', where() == at, f'{at} -> {where()}')
+    ok('the sentence is marked', marked() == expected, marked())
+    number = int(expected.split()[1])
+    finish()
+    ok('the next sentence follows', last().startswith(f'Sentence {number + 1} '), last())
+
+    print('[aloud] pause')
+    paused = last()
+    press()
+    ok('pause stops', not playing() and page.evaluate('() => window.speaking === null'))
+    press()
+    ok('play repeats the interrupted sentence', last() == paused and playing(), last())
+    press()
+    turn()
+    at, expected = where(), first_here()
+    press()
+    ok('after a page turn it starts from the new page', last() == expected != paused and where() == at, last())
+    turn('ArrowLeft')
+    press()
+    expected = first_here()
+    press()
+    ok('also after turning back', last() == expected, last())
+    n = len(said())
+    page.evaluate("""() => { const b = document.getElementById('listen-btn'); dropped.length = 0; b.click(); b.click() }""")
+    page.wait_for_timeout(300)
+    page.evaluate("() => dropped.forEach(u => { u.onerror?.({ error: 'interrupted' }); u.onend?.({}) })")
+    page.wait_for_timeout(500)
+    ok('a quick stop and start gives one run', len(said()) == n + 1 and playing(), f'{len(said()) - n} new')
+    press()
+    n = len(said())
+    page.evaluate("""() => { const b = document.getElementById('listen-btn'); b.click(); b.click() }""")
+    page.wait_for_timeout(500)
+    ok('a double tap starts nothing', not playing() and page.evaluate('() => window.speaking === null'))
+
+    print('[aloud] a sentence longer than the page')
+    go(0, last_page=True)
+    turn('ArrowLeft')
+    at = where()
+    press()
+    text = last()
+    ok('starts at the first word of the page', re.match(r'word\d+ word\d+ ', text) and text.endswith('done.'), text[:40])
+    ok('and the page stays', where() == at, f'{at} -> {where()}')
+    press()
+    press()
+    ok('play after a pause repeats that part', last() == text and where() == at, last()[:40])
+
+    print('[aloud] on to the next chapter')
+    finish()
+    ok('a sentence over several pages is followed by the next chapter',
+       last() == 'Before it ends.' and where()[0] == 1, f'{last()[:40]!r} {where()}')
+    finish()
+    press()
+    press()
+    ok('a sentence that begins in italics resumes without the one before',
+       last() == 'Emphasis starts here and goes on.', last())
+    finish()
+    ok('formatting inside a word does not split it', last() == 'A Word in two parts.', last())
+    finish()
+    ok('the last chapter is read', last() == 'The very last words.', last())
+    n = len(said())
+    finish()
+    page.wait_for_timeout(500)
+    ok('the end of the book stops it', not playing() and len(said()) == n, str(said()[n:]))
+    go(1)
+    press()
+    n = len(said())
+    finish('error')
+    ok('a speech error stops it', not playing() and len(said()) == n)
+    ok('English book, English voice', said()[-1]['lang'] == 'en' and said()[-1]['voice'] == 'English', str(said()[-1]))
+    close_book()
+
+    print('[aloud] Hebrew')
+    open_book('ספר בדיקה', HEBREW)
+    turn('ArrowLeft')
+    at, expected = where(), first_here()
+    press()
+    one = said()[-1]
+    ok('Hebrew: starts on the page, with a whole sentence', one['text'] == expected and where() == at, one['text'])
+    ok('Hebrew: the sentence is marked', marked() == expected, marked())
+    ok('Hebrew: the book\'s language and the voice on the device', one['lang'] == 'he' and one['voice'] == 'Hebrew', str(one))
+    finish()
+    ok('Hebrew: goes on by sentence', re.search(r'[.]$', last()) and last() != expected, last())
+    close_book()
+
+    print('[aloud] choosing the voice')
+    def settings():
+        page.evaluate("() => { document.getElementById('menu-btn').click(); document.querySelector('[data-tab=settings]').click() }")
+        page.wait_for_timeout(300)
+    def close_sheet():
+        page.keyboard.press('Escape')
+        page.wait_for_timeout(300)
+    options = lambda: page.locator('#voice-select option').all_inner_texts()
+    open_book('ספר בדיקה', HEBREW)
+    settings()
+    ok('the menu has the voices of the book\'s language', options() == ['Automatic', 'Hebrew', 'Hebrew online · online'], str(options()))
+    ok('nothing is said about online voices yet', not visible(page, '#voice-note'))
+    close_sheet()
+    press()
+    before = said()[-1]
+    ok('automatic prefers the voice on the device', before['voice'] == 'Hebrew', str(before))
+    settings()
+    page.select_option('#voice-select', 'uri:Hebrew online')
+    page.wait_for_timeout(500)
+    ok('a new voice repeats the sentence', said()[-1] == {**before, 'voice': 'Hebrew online'} and playing(), str(said()))
+    ok('an online voice says where the text goes', 'sent' in page.locator('#voice-note').inner_text())
+    close_sheet()
+    close_book()
+    page.reload(wait_until='networkidle')
+    page.wait_for_timeout(1500) # the last book opens by itself
+    close_book()
+    open_book('ספר בדיקה', HEBREW)
+    press()
+    ok('the voice is remembered', said()[-1]['voice'] == 'Hebrew online', str(said()))
+    press()
+    page.evaluate("() => { window.allVoices = voices; voices = voices.filter(v => v.name !== 'Hebrew online') }")
+    press()
+    ok('a voice that is gone falls back to automatic', said()[-1]['voice'] == 'Hebrew', str(said()[-1]))
+    press()
+    page.evaluate('() => { voices = allVoices }')
+    settings()
+    page.select_option('#voice-select', '')
+    close_sheet()
+    close_book()
+    page.set_input_files('#file-input', PDF)
+    page.locator('.book-card', has_text='test-doc').locator('.cover-wrap').click()
+    page.wait_for_selector('#reader-view[data-ready="1"]')
+    settings()
+    ok('no voice menu for a PDF', not visible(page, '#voice-select'))
+    close_sheet()
+    close_book()
+
+    print('[aloud] how a word is said')
+    names = ('<p>אלקס הלך הביתה. נתתי לאלקס ספר, ואלקס שמח. אלקסנדר לא בא. Bob\'s dog met Bobby.</p>')
+    def select(word):
+        page.evaluate("""word => { const doc = document.querySelector('foliate-view').renderer.getContents()[0].doc
+            const node = doc.querySelector('p').firstChild, at = node.data.indexOf(word)
+            doc.getSelection().setBaseAndExtent(node, at, node, at + word.length) }""", word)
+        page.wait_for_timeout(700)
+    def spoken(n):
+        press()
+        for _ in range(n - 1): finish()
+        out = [x['text'] for x in said()[-n:]]
+        press()
+        return out
+    def updated():
+        return page.evaluate("""async () => { const db = await new Promise(r => { const q = indexedDB.open('everyread'); q.onsuccess = () => r(q.result) })
+            const all = await new Promise(r => { const q = db.transaction('state').objectStore('state').getAll(); q.onsuccess = () => r(q.result) })
+            db.close(); return all.map(s => [s.bookId, s.updatedAt, s.fraction]) }""")
+    open_book('Names', talking_epub('Names', [names] * 3, 'he'))
+    select('הלך הביתה')
+    ok('offered for one word only', not visible(page, '#sel-say'))
+    select('אלקס')
+    before = updated()
+    page.click('#sel-say')
+    ok('the window shows the word', visible(page, '#say-modal') and page.input_value('#say-word') == 'אלקס')
+    ok('nothing to remove yet', not visible(page, '#say-remove'))
+    page.fill('#say-as', 'אָלֶקְס')
+    page.click('#say-listen')
+    page.wait_for_timeout(200)
+    ok('listen says it as written', last() == 'אָלֶקְס' and said()[-1]['voice'] == 'Hebrew', str(said()[-1]))
+    page.click('#say-save')
+    page.wait_for_timeout(400)
+    ok('saving closes the window', not visible(page, '#say-modal'))
+    ok('and is not reading: place and last-read time stay', updated() == before, f'{before} {updated()}')
+    page.evaluate("() => document.querySelector('foliate-view').deselect()")
+    out = spoken(3)
+    ok('the word is said that way, also after a prefix', out[:2] == ['אָלֶקְס הלך הביתה.', 'נתתי לאָלֶקְס ספר, ואָלֶקְס שמח.'], str(out))
+    ok('longer words are left alone', out[2] == 'אלקסנדר לא בא.', out[2])
+    ok('the page keeps its text', 'אלקס הלך' in page.evaluate(READER_TEXT) and 'אָלֶקְס' not in page.evaluate(READER_TEXT))
+    select('Bob')
+    page.click('#sel-say')
+    page.fill('#say-as', 'Rob')
+    page.press('#say-as', 'Enter')
+    page.wait_for_timeout(400)
+    page.evaluate("() => document.querySelector('foliate-view').deselect()")
+    close_book()
+    open_book('Names', talking_epub('Names', [names] * 3, 'he'))
+    out = spoken(4)
+    ok('kept with the book', out[0] == 'אָלֶקְס הלך הביתה.', out[0])
+    ok('also for Latin names', out[3] == "Rob's dog met Bobby.", out[3])
+    select('לאלקס')
+    page.click('#sel-say')
+    ok('found again from a word with a prefix', page.input_value('#say-word') == 'אלקס' and page.input_value('#say-as') == 'אָלֶקְס')
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(300)
+    ok('Back closes only the window', not visible(page, '#say-modal') and visible(page, '#reader-view'))
+    select('אלקס')
+    page.click('#sel-say')
+    page.click('#say-remove')
+    page.wait_for_timeout(400)
+    page.evaluate("() => document.querySelector('foliate-view').deselect()")
+    close_book()
+    open_book('Names', talking_epub('Names', [names] * 3, 'he'))
+    ok('removed: said as before', spoken(1) == ['אלקס הלך הביתה.'], str(said()[-1:]))
+    close_book()
+    page.set_viewport_size({'width': 360, 'height': 740})
+    page.wait_for_timeout(500)
+    open_book('Other names', talking_epub('Other names', [names + ' '] * 3, 'he'))
+    ok('other books are not affected', spoken(4)[3] == "Bob's dog met Bobby.", str(said()[-1:]))
+    select('Bob')
+    ok('all buttons for a word fit on a phone', page.locator('#selection-bar button:visible').count() == 6 and page.evaluate(
+        """() => [...document.querySelectorAll('#selection-bar button')].every(b => {
+            const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth })"""))
+    page.set_viewport_size({'width': 900, 'height': 800})
+    close_book()
+
+    print('[aloud] a book that names no language, or a wrong one')
+    for title, lang, body in (('Nameless', None, ''), ('Underscore', 'en', '<div lang="en_US">')):
+        text = '<p>First words here. Second words here.</p>'
+        open_book(title, talking_epub(title, [body + text + ('</div>' if body else '')] * 3, lang))
+        press()
+        ok(f'{title}: is read', last() == 'First words here.' and playing(), str(said()))
+        ok(f'{title}: with a usable language', said()[-1]['lang'].startswith('en'), str(said()[-1]))
+        close_book()
+
+    print('[aloud] Hebrew books labelled wrongly, and a missing voice')
+    hebrew = '<p>שלום לכולם וברוכים הבאים. זה המשפט השני, עם מילה אחת ב-English.</p>'
+    for title, lang in (('Unlabelled Hebrew', None), ('Mislabelled Hebrew', 'en')):
+        open_book(title, talking_epub(title, [hebrew] * 3, lang))
+        press()
+        one = said()[-1]
+        ok(f'{title}: gets the Hebrew voice', one['lang'] == 'he' and one['voice'] == 'Hebrew', str(one))
+        close_book()
+    quoting = '<p>An English book that quotes one word, שלום, and goes on in English.</p>'
+    open_book('Quoting', talking_epub('Quoting', [quoting] * 3))
+    press()
+    ok('a Hebrew word in an English book changes nothing', said()[-1]['voice'] == 'English', str(said()[-1]))
+    press()
+    # the list of voices may arrive late
+    page.evaluate("() => { window.allVoices = voices; voices = []; setTimeout(() => { voices = allVoices }, 300) }")
+    press()
+    page.wait_for_timeout(1000)
+    ok('voices that load late are waited for', said()[-1]['voice'] == 'English' and playing(), str(said()[-1]))
+    close_book()
+    page.evaluate("() => { voices = voices.filter(v => v.name === 'English') }")
+    open_book('ספר בדיקה', HEBREW)
+    press()
+    ok('without a Hebrew voice nothing is read in English', said() == [] and not playing(), str(said()))
+    ok('and the reader is told', 'no Hebrew voice' in page.locator('#dup-toast').text_content(),
+       page.locator('#dup-toast').text_content())
+    close_book()
+    ok('no page errors', errors == [], str(errors[:1]))
+    browser.close()
+    print(f'ALOUD: {len(PASS) - pass_before} checks passed')
+
+
 # ---------------------------------------------------------------- errors
 def errors(p):
     """Files that can't be opened or added: the reader is told, and the rest goes on."""
@@ -4200,7 +4558,7 @@ def main():
     global pass_before
     journeys = [desktop, mobile, upgrade, duplicates, sync, devices, autosync, furthest, signin, intake, resume,
                 language, settings, storage, turning, typography, pages, goto, contents, back, awake, finished, export,
-                help_pages, help_limits, visits, scripts, errors]
+                help_pages, help_limits, visits, scripts, aloud, errors]
     wanted = ARGS.journeys
     unknown = set(wanted) - {j.__name__ for j in journeys}
     if unknown:

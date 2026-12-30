@@ -97,6 +97,7 @@
           <button id="sel-quote" class="btn small primary" title="Save as a quote (with a note)" data-i18n-title="sel_quote_title" data-i18n="sel_quote">Quote</button>
           <button id="sel-lookup" class="btn small" title="Define (English dictionary)" data-i18n-title="sel_lookup_title" data-i18n="sel_lookup">Look up</button>
           <button id="sel-translate" class="btn small" title="Translate the selection" data-i18n-title="sel_translate_title" data-i18n="sel_translate">Translate</button>
+          <button id="sel-say" class="btn small" title="Correct how read aloud says this word" data-i18n-title="sel_say_title" data-i18n="sel_say" hidden>Say as…</button>
           <button id="sel-dismiss" class="btn icon small" aria-label="Dismiss" data-i18n-aria="sel_dismiss" title="Dismiss" data-i18n-title="sel_dismiss"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
         </div>
       </div>
@@ -218,6 +219,13 @@
               </div>
             </div>
             <p id="help-status" class="hint" role="status"></p>
+          </div>
+          <div id="voice-row" class="book-only" hidden>
+            <div class="setting-row">
+              <label class="setting-label" for="voice-select" data-i18n="voice">Reading voice</label>
+              <select id="voice-select"></select>
+            </div>
+            <p id="voice-note" class="hint" role="status" data-i18n="voice_online_note" hidden></p>
           </div>
           <div class="setting-row">
             <span class="setting-label" data-i18n="translate_into">Translate into</span>
@@ -346,6 +354,25 @@
         <button id="file-cancel" class="btn small" data-i18n="cancel">Cancel</button>
         <p id="file-status" class="sync-status" role="status"></p>
       </div>
+    </div>
+
+    <!-- how read aloud says a word -->
+    <div id="say-modal" hidden>
+      <form id="say-form" class="sync-card" role="dialog" aria-modal="true" aria-labelledby="say-heading" novalidate>
+        <h3 id="say-heading" data-i18n="say_heading">How to say a word</h3>
+        <p class="sync-sub" data-i18n="say_explain">For read aloud, in this book. The page doesn’t change.</p>
+        <label for="say-word" data-i18n="say_word">Word</label>
+        <input id="say-word" type="text" dir="auto" maxlength="40" autocomplete="off" spellcheck="false" />
+        <label for="say-as" data-i18n="say_as">Say it as</label>
+        <input id="say-as" type="text" dir="auto" maxlength="80" autocomplete="off" spellcheck="false" />
+        <p id="say-hint" class="sync-sub" data-i18n="say_hint_he"></p>
+        <div class="sync-actions">
+          <button id="say-listen" type="button" class="btn" data-i18n="say_listen">Listen</button>
+          <button id="say-save" type="submit" class="btn primary" data-i18n="say_save">Save</button>
+        </div>
+        <button id="say-remove" type="button" class="btn small" data-i18n="remove">Remove</button>
+        <button id="say-cancel" type="button" class="btn small" data-i18n="cancel">Cancel</button>
+      </form>
     </div>
 
     <!-- signed in to Drive, but Google needs a tap before syncing -->
