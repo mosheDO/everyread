@@ -617,7 +617,8 @@ def desktop(p):
     page.select_option('#library-sort', 'recent')
     page.wait_for_timeout(400)
     first = page.locator('.book-card').first.inner_text()
-    ok('sort by recent puts the PDF first', 'test-doc' in first, first.split('\n')[0])
+    # added before the PDF, but the banner has just opened it
+    ok('sort by recent puts the book opened last first', 'Everyread' in first, first.split('\n')[0])
     # library search box
     page.fill('#library-search', 'everyread')
     page.wait_for_timeout(400)
@@ -631,6 +632,24 @@ def desktop(p):
     page.wait_for_timeout(400)
     ok('clearing search restores all books',
        page.locator('.book-card').count() == 2)
+
+    # "Recent" is the book opened or added last
+    first = lambda: page.locator('.book-card').first.inner_text()
+    page.locator('.book-card').filter(has_text='test-doc').click()
+    page.wait_for_selector('#reader-view[data-ready]')
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#library-view:not([hidden])')
+    page.wait_for_timeout(400)
+    ok('opening a book moves it to the top', 'test-doc' in first(), first().split('\n')[0])
+    for done in (True, False):
+        card = page.locator('.book-card').filter(has_text='Everyread')
+        card.hover()
+        card.locator('.card-finish').click()
+        page.wait_for_function("n => document.querySelectorAll('.book-card.finished').length === n", arg=int(done))
+    ok('marking a book finished and back does not move it', 'test-doc' in first(), first().split('\n')[0])
+    page.set_input_files('#file-input', {'name': 'just-added.txt', 'mimeType': 'text/plain', 'buffer': b'New here.'})
+    page.wait_for_function("() => document.querySelectorAll('.book-card').length === 3")
+    ok('a newly added book is at the top', 'just-added' in first(), first().split('\n')[0])
 
     browser.close()
     print(f'\nDESKTOP: {len(PASS)} checks passed')
