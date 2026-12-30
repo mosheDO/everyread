@@ -8,9 +8,48 @@ on:
 permissions:
   contents: read
 
+# Runs on main wait for each other, so an older version can't be deployed after a
+# newer one. A new push to a pull request cancels the run before it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  # ---- build + full browser e2e suite, spread over 4 machines (every push and PR) ----
+  # ---- build once: the tests run on this package, and main publishes it ----
+  # A job of its own, so that rerunning failed tests or a failed deploy doesn't
+  # upload a second package.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check translations
+        run: node tests/check_i18n.mjs
+
+      - name: Build
+        run: npm run build
+        env:
+          # public OAuth client ID (repository variable); unset = sync stays off
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
+          # GoatCounter site code (repository variable); unset = visits aren't counted
+          VITE_GOATCOUNTER_CODE: ${{ vars.VITE_GOATCOUNTER_CODE }}
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  # ---- full browser e2e suite, spread over 4 machines (every push and PR) ----
   test:
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -43,11 +82,17 @@ jobs:
       - name: Install Chromium
         run: python -m playwright install chromium --with-deps
 
-      - name: Check translations
-        run: node tests/check_i18n.mjs
+      # Last, because GitHub may list a new artifact only seconds after the upload
+      - name: Download the build
+        uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/package
 
-      - name: Build
-        run: npm run build
+      - name: Unpack the build
+        run: |
+          mkdir dist
+          tar -xf "$RUNNER_TEMP/package/artifact.tar" -C dist
 
       - name: Run e2e suite
         run: |
@@ -64,38 +109,10 @@ jobs:
           path: /tmp/everyread-e2e/
           if-no-files-found: ignore
 
-  # ---- package dist/ for GitHub Pages (main only, while the tests run) ----
-  # A job of its own: GitHub may list a new artifact only seconds after the
-  # upload (the tests take longer than that), and rerunning a failed deploy must
-  # not upload a second one.
-  package:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Build
-        run: |
-          npm ci
-          npm run build
-        env:
-          # public OAuth client ID (repository variable); unset = sync stays off
-          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
-          # GoatCounter site code (repository variable); unset = visits aren't counted
-          VITE_GOATCOUNTER_CODE: ${{ vars.VITE_GOATCOUNTER_CODE }}
-
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
-
-  # ---- publish the package, only after all tests pass ----
+  # ---- publish the package, only after all tests pass (main only) ----
   deploy:
-    needs: [test, package]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       pages: write

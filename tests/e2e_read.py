@@ -32,6 +32,10 @@ HEBREW = os.path.join(HERE, 'fixtures', 'test-hebrew.epub')
 SHOTS = os.environ.get('EVERYREAD_SHOTS', '/tmp/everyread-e2e')
 os.makedirs(SHOTS, exist_ok=True)
 
+# CI tests the build that goes live, so it has the real GoatCounter code: the
+# counter's address must not resolve, or every test would count as a visit.
+CHROMIUM_ARGS = ['--no-sandbox', '--host-resolver-rules=MAP *.goatcounter.com ~NOTFOUND']
+
 FRACTION = """
 () => {
   const v = document.querySelector('foliate-view')
@@ -130,7 +134,7 @@ def set_language(page, lang):
 # ---------------------------------------------------------------- run 1: desktop
 def desktop(p):
     print('[desktop] load app')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     page = browser.new_page(viewport={'width': 1280, 'height': 900})
     page.set_default_timeout(20000)
 
@@ -657,7 +661,7 @@ def desktop(p):
 # ---------------------------------------------------------------- run 2: mobile
 def mobile(p):
     print('\n[mobile] iPhone 13 emulation')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     ctx = browser.new_context(**p.devices['iPhone 13'], locale='en-US')
     ctx.add_init_script("localStorage.setItem('everyread-guide-seen', '1')")
     page = ctx.new_page()
@@ -781,7 +785,7 @@ def upgrade(p):
     importing books must work right after the upgrade (the exact user-facing
     regression: stale service-worker bundle + newer database schema)."""
     print('\n[upgrade] pre-v0.3 database migration + add books')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     ctx = browser.new_context()
     page = ctx.new_page()
     errors = []
@@ -889,7 +893,7 @@ def duplicates(p):
     """Re-importing identical content must be skipped — same file, same bytes
     under a different name — while genuinely different files import normally."""
     print('\n[duplicates] content-based duplicate skipping')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     page = browser.new_page(viewport={'width': 1280, 'height': 900})
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
@@ -1039,7 +1043,7 @@ def sync(p):
     """Full Drive round-trip: back the library up, wipe the device, restore."""
     import json as _json
     print('\n[sync] Drive backup -> wipe -> restore')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     ctx = browser.new_context()
     fake = FakeDrive()
     ctx.route('**/accounts.google.com/gsi/client', lambda r: r.fulfill(
@@ -1243,7 +1247,7 @@ IDB = """
 def devices(p):
     """Two devices with the same books share one Drive."""
     print('\n[devices] two devices, one Drive')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     fake = FakeDrive()
     a, b = _drive_device(browser, fake), _drive_device(browser, fake)
     fraction = lambda page: page.evaluate(IDB, ['state', 'epub', 'state', None])['fraction']
@@ -1367,7 +1371,7 @@ def devices(p):
 def autosync(p):
     """Reading on one device moves the other one, without backup or restore."""
     print('\n[autosync] sync without being asked')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     fake = FakeDrive()
     a, b = _drive_device(browser, fake), _drive_device(browser, fake)
     errors = []
@@ -1483,7 +1487,7 @@ def autosync(p):
 def furthest(p):
     """The furthest page wins, but paging back on purpose is left alone."""
     print('\n[furthest] the furthest page on two screens')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     fake = FakeDrive()
     a, b = _drive_device(browser, fake), _drive_device(browser, fake)
     a.set_viewport_size({'width': 700, 'height': 700})
@@ -1617,7 +1621,7 @@ def furthest(p):
 def signin(p):
     """Google sign-in problems: no Drive permission, script failure, expiry."""
     print('\n[signin] Google sign-in problems')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     fake = FakeDrive()
     net = {'down': True}
     page = _drive_device(browser, fake, lambda r: r.abort() if net['down'] else r.fulfill(
@@ -1670,7 +1674,7 @@ def intake(p):
     desktop file handlers (launchQueue consumer)."""
     import base64, json as _json
     print('\n[intake] share target + desktop file handlers')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     ctx = browser.new_context()
     page = ctx.new_page()
     errors = []
@@ -1752,7 +1756,7 @@ def resume(p):
     page must not move when the viewport changes size (the collapsing URL
     bar on phones). Regression for the one-page-ahead drift."""
     print('\n[resume] exact position restore + viewport stability')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     ctx = browser.new_context(**p.devices['iPhone 13'], locale='en-US')
     ctx.add_init_script("localStorage.setItem('everyread-guide-seen', '1')")
     page = ctx.new_page()
@@ -1880,7 +1884,7 @@ def language(p):
     """Hebrew UI: switch, persistence, RTL shell — while book content and
     page turns stay independent of the shell direction."""
     print('\n[language] Hebrew + English UI')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     ctx = browser.new_context(viewport={'width': 1280, 'height': 900}, locale='en-US')
     page = ctx.new_page()
     page.set_default_timeout(20000)
@@ -1984,7 +1988,7 @@ def settings(p):
     """The library's settings & help window: works with no book, applies to the
     next one, and hands its controls back to the reader's Aa tab."""
     print('\n[settings] settings & help window')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     ctx = browser.new_context(viewport={'width': 1280, 'height': 900}, locale='en-US')
     page = ctx.new_page()
     page.set_default_timeout(15000)
@@ -2265,7 +2269,7 @@ def storage(p):
     """Book files live in OPFS; legacy IndexedDB blobs migrate at launch;
     browsers without OPFS keep working from IndexedDB."""
     print('\n[storage] OPFS book files + migration')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     ctx = browser.new_context(locale='en-US')
     page = ctx.new_page()
     page.set_default_timeout(20000)
@@ -2371,7 +2375,7 @@ def turning(p):
     wobbles, quick taps, flicks — each gesture turns exactly one page. Plus the
     first-time guide and right-to-left books."""
     print('\n[turning] Pixel 7 emulation: guide + page-turn gestures')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     # absolute page index; stays comparable inside one chapter
     POS = """() => { const r = document.querySelector('foliate-view').renderer
         return r.getContents()[0].index * 1000 + Math.round(r.start / r.size * 100) / 100 }"""
@@ -2582,7 +2586,7 @@ def typography(p):
     """Reading fonts, line spacing and text size (applied, measured, remembered),
     and hidden bars giving their space to the page without losing the place."""
     print('\n[typography] fonts, line spacing, full page')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
 
     DOC = "document.querySelector('foliate-view').renderer.getContents()[0].doc"
     STYLE = """prop => { const d = %s, el = d.querySelector('p')
@@ -2768,7 +2772,7 @@ def pages(p):
     whole book, across chapters — and only a new layout changes the total."""
     print('\n[pages] page numbers')
     import io, zipfile
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     LABEL = "() => document.querySelector('#seek-label').textContent"
     COUNTED = f"() => /\\d+ \\/ \\d+ ·/.test(({LABEL})())"
     PAGE_TEXT = "() => document.querySelector('foliate-view').lastLocation.range.toString()"
@@ -2962,7 +2966,7 @@ TOC_PAGES = """() => [...document.querySelectorAll('#toc-wrap a')].map(e =>
 def _page_finding(p, title, part):
     """Go to page, and the chapters and page numbers in Contents."""
     print(f'\n{title}')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     errors = []
 
     def open_book(file, lang='en', **settings):
@@ -3176,7 +3180,7 @@ def back(p):
     own key handler out of the way, the browser turns it into the same close
     request (and applies the same rules about what happened without a touch)."""
     print('\n[back] back button')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     NATIVE = """addEventListener('keydown', e => {
         if (e.key === 'Escape') e.stopImmediatePropagation() }, true)"""
     NO_WATCHER = "delete globalThis.CloseWatcher"
@@ -3286,7 +3290,7 @@ def back(p):
 def awake(p):
     """The screen stays on while reading, and only then."""
     print('\n[awake] screen stays on')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     FAKE = """window.locks = 0; window.asked = 0; window.refuse = false
         Object.defineProperty(navigator, 'wakeLock', { value: { request: async () => {
             asked++
@@ -3359,7 +3363,7 @@ seed => new Promise((resolve, reject) => {
 def days(p):
     """Reading counts for the reader's own day, not the UTC one."""
     print('\n[days] reading days and streaks')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
 
     def at(zone, now, seed=()):
         """The library at a given time, with a book and earlier reading days."""
@@ -3480,7 +3484,7 @@ def _reading_help(p, part):
     """Translations inside the page: the tapped sentence or every paragraph,
     without moving saved positions, page numbers, search or read-aloud."""
     print('\n[reading help] translations in the page')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     def launch(translator=True, device='Pixel 7', **opts):
         ctx = browser.new_context(**{**p.devices[device], 'locale': 'en-US', **opts})
         ctx.add_init_script("""for (const [k, v] of Object.entries({ 'everyread-guide-seen': '1',
@@ -3837,7 +3841,7 @@ def help_limits(p):
 def finished(p):
     """The Finished section: by hand, by reading to the end, folded, searched."""
     print('\n[finished] finished books')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     page = browser.new_page()
     page.goto(BASE, wait_until='networkidle')
     for i, f in enumerate((EPUB, PDF)):
@@ -3908,7 +3912,7 @@ def finished(p):
     ok('the section is translated', 'שסיימתי' in page.locator('.finished-heading').inner_text())
     browser.close()
 
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     page = browser.new_page(**p.devices['iPhone 13'])
     page.goto(BASE, wait_until='networkidle')
     page.set_input_files('#file-input', EPUB)
@@ -3939,7 +3943,7 @@ def epub_variant(title, creators):
 def export(p):
     """Author names in every shape; sharing and downloading a book's file."""
     print('\n[export] author names, share and download')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     ctx = browser.new_context(locale='en-US', viewport={'width': 1280, 'height': 900})
     page = ctx.new_page()
     page.set_default_timeout(15000)
@@ -4118,8 +4122,12 @@ def export(p):
 def visits(p):
     """The daily visit count: what is sent, how often, and the switch."""
     print('\n[visits] visitor counter')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
-    ctx = browser.new_context(locale='en-US')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
+    # an empty code: like a build without one, also when this build has one
+    base = urlsplit(BASE)
+    ctx = browser.new_context(locale='en-US', storage_state={'cookies': [], 'origins': [{
+        'origin': f'{base.scheme}://{base.netloc}',
+        'localStorage': [{'name': 'everyread-goatcounter', 'value': ''}]}]})
     sent, errors, blocked = [], [], [False]
     def counter(route):
         sent.append(route.request)
@@ -4219,7 +4227,7 @@ def hostile_epub(title, fixed_layout=False):
 def scripts(p):
     """A book is somebody else's file: code in it must never run in the app."""
     print('\n[scripts] code inside books')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     ctx = browser.new_context(viewport={'width': 1280, 'height': 900}, locale='en-US')
     page = ctx.new_page()
     page.set_default_timeout(15000)
@@ -4295,7 +4303,7 @@ def talking_epub(title, chapters, lang='en'):
 def aloud(p):
     """Read aloud: from the page being read, sentence by sentence, in the book's language."""
     print('\n[aloud] read aloud')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     ctx = browser.new_context(viewport={'width': 900, 'height': 800}, locale='en-US')
     ctx.add_init_script(FAKE_SPEECH)
     page = ctx.new_page()
@@ -4674,7 +4682,7 @@ def aloud(p):
 def errors(p):
     """Files that can't be opened or added: the reader is told, and the rest goes on."""
     print('\n[errors] damaged books and failed imports')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     ctx = browser.new_context(viewport={'width': 390, 'height': 844}, locale='en-US')
     page = ctx.new_page()
     page.set_default_timeout(15000)
@@ -4857,7 +4865,7 @@ COVER_COLOUR = """async sel => {
 
 def covers(p):
     print('\nCOVERS: PDF covers, titles and authors')
-    browser = p.chromium.launch(headless=True, channel='chromium', args=['--no-sandbox'])
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
     # no service worker: it fetches every file of the app in advance
     ctx = browser.new_context(viewport={'width': 1280, 'height': 900}, locale='en-US', service_workers='block')
     ctx.add_init_script("""localStorage.setItem('everyread-guide-seen', '1')
