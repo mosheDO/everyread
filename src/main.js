@@ -161,7 +161,7 @@ function applyShellTheme() {
   root.style.setProperty('--fg-dim', s.dim)
   root.style.setProperty('--accent', s.accent)
   root.style.setProperty('--page', theme().content.bg)
-  root.style.colorScheme = themeName() === 'light' ? 'light' : 'dark'
+  root.style.colorScheme = theme() === THEMES.dark ? 'dark' : 'light'
   themeMeta?.setAttribute('content', theme().meta)
 }
 
