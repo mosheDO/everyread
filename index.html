@@ -27,6 +27,7 @@
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4h5v3M6.5 7l1 13h9l1-13"/></symbol>
     <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
   </svg>
   <div id="app">
@@ -43,6 +44,17 @@
         </div>
       </header>
 
+      <!-- takes the place of the top bar while books are being selected -->
+      <header id="select-bar" class="topbar" hidden>
+        <button id="select-close" class="btn icon" aria-label="Cancel" data-i18n-aria="cancel" title="Cancel" data-i18n-title="cancel"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
+        <strong id="select-count" aria-live="polite"></strong>
+        <div class="topbar-actions">
+          <button id="select-all" class="btn"></button>
+          <button id="select-finish" class="btn"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><span class="long"></span></button>
+          <button id="select-remove" class="btn" aria-label="Remove" data-i18n-aria="remove" title="Remove" data-i18n-title="remove"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg><span class="long" data-i18n="remove">Remove</span></button>
+        </div>
+      </header>
+
       <div id="drop-hint" data-i18n="drop_hint" hidden>Drop books to add them to your library</div>
 
       <div id="library-toolbar" hidden>
@@ -53,6 +65,7 @@
           <option value="author" data-i18n="sort_author">Author</option>
           <option value="progress" data-i18n="sort_progress">Progress</option>
         </select>
+        <button id="select-btn" class="btn" title="Select books" data-i18n-title="select_books" data-i18n="select">Select</button>
       </div>
 
       <button id="continue-reading" class="continue-card" hidden></button>
@@ -346,9 +359,9 @@
     <!-- removing a book while signed in to Drive -->
     <div id="remove-modal" hidden>
       <div class="sync-card" role="dialog" aria-modal="true" aria-labelledby="remove-heading">
-        <h3 id="remove-heading" data-i18n="remove_title">Remove book</h3>
+        <h3 id="remove-heading">Remove book</h3>
         <p id="remove-title" class="sync-email" dir="auto"></p>
-        <p class="sync-sub" data-i18n="remove_explain">If you have backed it up, removing it from this device only keeps the copy in Drive, and you can restore it later. A copy removed from Drive stays in Drive’s trash for 30 days.</p>
+        <p class="sync-sub" data-i18n="remove_explain">Removing from this device only keeps any backup in Drive, and you can restore it later. A copy removed from Drive stays in Drive’s trash for 30 days.</p>
         <div class="sync-actions">
           <button id="remove-local" class="btn primary" data-i18n="remove_local">This device only</button>
           <button id="remove-both" class="btn" data-i18n="remove_both">Device and Drive</button>

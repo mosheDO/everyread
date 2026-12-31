@@ -1,5 +1,6 @@
 // Library view: grid of book cards, import, delete, progress bars,
-// search/sort toolbar, a "continue reading" banner and the finished books.
+// search/sort toolbar, a "continue reading" banner, the finished books, and
+// selecting several books at once.
 
 import * as db from './db.js'
 import { icon } from './icons.js'
@@ -24,8 +25,11 @@ const COLLAPSED = 'everyread-finished-collapsed'
 
 let openHandler = null
 
-export function initLibrary({ onOpen, onDelete, onFinish, onFile }) {
+/** `onDelete` and `onFinish` get a list of ids; `onSelecting` is called when
+ *  selecting starts or ends. */
+export function initLibrary({ onOpen, onDelete, onFinish, onFile, onSelecting }) {
   openHandler = onOpen
+  initSelection({ onDelete, onFinish, onSelecting })
   fileInput.addEventListener('change', async () => {
     await importFiles(fileInput.files)
     fileInput.value = ''
@@ -59,9 +63,10 @@ export function initLibrary({ onOpen, onDelete, onFinish, onFile }) {
     const del = e.target.closest('.card-delete')
     const card = e.target.closest('.book-card')
     if (!card) return
-    if (del) return onDelete(card.dataset.id)
+    if (isSelecting()) return toggleSelected(card.dataset.id)
+    if (del) return onDelete([card.dataset.id])
     if (e.target.closest('.card-file')) return onFile(card.dataset.id)
-    if (finish) return onFinish(card.dataset.id, !card.classList.contains('finished'))
+    if (finish) return onFinish([card.dataset.id], !card.classList.contains('finished'))
     onOpen(card.dataset.id)
   })
 }
@@ -199,6 +204,97 @@ function showImportNotice({ added, duplicates, unsupported, failed, full }, { si
   if (lines.length) showAppToast(lines.join('\n'), unsupported.length || failed.length ? 9000 : 4000)
 }
 
+// ---------- selecting several books ----------
+
+const libraryView = document.getElementById('library-view')
+const topbar = libraryView.querySelector('.topbar')
+const selectBar = document.getElementById('select-bar')
+const selectBtn = document.getElementById('select-btn')
+const selectClose = document.getElementById('select-close')
+const selectAll = document.getElementById('select-all')
+const selectFinish = document.getElementById('select-finish')
+const selectRemove = document.getElementById('select-remove')
+
+let selected = null // ids of the selected books; null while not selecting
+let finishedIds = new Set() // as last drawn
+let selectingChanged = null
+
+export const isSelecting = () => !!selected
+
+function initSelection({ onDelete, onFinish, onSelecting }) {
+  selectingChanged = onSelecting
+  selectBtn.addEventListener('click', () => {
+    selected = new Set()
+    showSelection()
+    selectClose.focus()
+    onSelecting()
+  })
+  selectClose.addEventListener('click', stopSelecting)
+  selectAll.addEventListener('click', () => {
+    const ids = shownIds()
+    if (allSelected(ids)) selected.clear()
+    else for (const id of ids) selected.add(id)
+    showSelection()
+  })
+  selectFinish.addEventListener('click', async () => {
+    const on = !allFinished()
+    await onFinish([...selected].filter(id => finishedIds.has(id) !== on), on)
+    stopSelecting()
+  })
+  // removed books leave the selection in render(); those that were kept stay in it
+  selectRemove.addEventListener('click', () => onDelete([...selected]))
+  grid.addEventListener('keydown', e => {
+    if (!selected || ![' ', 'Enter'].includes(e.key) || !e.target.matches('.book-card')) return
+    e.preventDefault()
+    toggleSelected(e.target.dataset.id)
+  })
+}
+
+export function stopSelecting() {
+  if (!selected) return
+  selected = null
+  showSelection()
+  selectBtn.focus()
+  selectingChanged()
+}
+
+function toggleSelected(id) {
+  if (!selected.delete(id)) selected.add(id)
+  showSelection()
+}
+
+// not those in a folded section, or left out by the search
+const shownIds = () => [...grid.querySelectorAll('.book-card')].map(c => c.dataset.id)
+const allSelected = ids => ids.length > 0 && ids.every(id => selected.has(id))
+const allFinished = () => selected.size > 0 && [...selected].every(id => finishedIds.has(id))
+
+/** Bring the bar and the cards in line with the selection. */
+function showSelection() {
+  const on = !!selected
+  libraryView.classList.toggle('selecting', on)
+  topbar.hidden = on
+  selectBar.hidden = !on
+  selectBtn.hidden = on
+  for (const card of grid.querySelectorAll('.book-card')) {
+    card.classList.toggle('selected', on && selected.has(card.dataset.id))
+    if (on) {
+      card.tabIndex = 0
+      card.setAttribute('role', 'checkbox')
+      card.setAttribute('aria-checked', String(selected.has(card.dataset.id)))
+    } else for (const a of ['tabindex', 'role', 'aria-checked']) card.removeAttribute(a)
+  }
+  if (!on) return
+  document.getElementById('select-count').textContent =
+    selected.size ? tf('n_selected', selected.size) : t('select_books')
+  const ids = shownIds()
+  selectAll.textContent = allSelected(ids) ? t('select_none') : t('select_all')
+  selectAll.disabled = !ids.length
+  selectFinish.disabled = selectRemove.disabled = !selected.size
+  selectFinish.title = allFinished() ? t('mark_unfinished') : t('mark_finished')
+  selectFinish.setAttribute('aria-label', selectFinish.title)
+  selectFinish.querySelector('.long').textContent = selectFinish.title
+}
+
 // ---------- toolbar: search + sort ----------
 
 sortSelect.value = localStorage.getItem('everyread-sort') ?? 'recent'
@@ -304,6 +400,15 @@ export async function render() {
     grid.append(heading)
     if (open) grid.append(...finished.map(b => bookCard(b, states[b.id])))
   }
+
+  finishedIds = new Set(books.filter(b => db.isFinished(states[b.id])).map(b => b.id))
+  if (selected) {
+    const had = selected.size
+    const ids = new Set(books.map(b => b.id))
+    for (const id of selected) if (!ids.has(id)) selected.delete(id)
+    if (!books.length || (had && !selected.size)) stopSelecting() // all of them were removed
+    else showSelection()
+  }
 }
 
 function bookCard(b, state) {
@@ -360,7 +465,11 @@ function bookCard(b, state) {
   file.title = t('share_or_download')
   file.setAttribute('aria-label', file.title)
 
-  card.append(coverWrap, title, author, track, finish, file, del)
+  const tick = document.createElement('span') // while selecting
+  tick.className = 'card-tick'
+  tick.append(icon('check'))
+
+  card.append(coverWrap, title, author, track, finish, file, del, tick)
   return card
 }
 

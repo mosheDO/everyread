@@ -6,7 +6,7 @@ import { registerSW } from 'virtual:pwa-register'
 import * as db from './db.js'
 import { findFix, wordOf } from './say-as.js'
 import { createReadAloud, langBase } from './read-aloud.js'
-import { initLibrary, render, importFiles, addMissingPdfCovers, showAppToast } from './library.js'
+import { initLibrary, render, importFiles, addMissingPdfCovers, showAppToast, isSelecting, stopSelecting } from './library.js'
 import { ensureToken, forgetToken, getUserEmail, hasToken, preloadGis } from './drive.js'
 import { backupToDrive, restoreFromDrive, pullFromDrive, deleteFromDrive, isFurther } from './sync.js'
 import * as googleConfig from './config.js'
@@ -211,10 +211,11 @@ let refreshReadingTime = null // redraws the reading-time row (set by openBook)
 
 initLibrary({
   onOpen: openBook,
-  onDelete: askRemoveBook,
+  onDelete: askRemoveBooks,
   onFile: openFileModal,
-  onFinish: async (id, on) => {
-    await db.setFinished(id, on)
+  onSelecting: () => syncBack(),
+  onFinish: async (ids, on) => {
+    for (const id of ids) await db.setFinished(id, on)
     await render()
     autoSync({ pull: false })
   },
@@ -237,11 +238,12 @@ function closeTopLayer() {
   else if (!syncModal.hidden) closeSyncModal()
   else if (!removeModal.hidden) closeRemoveModal()
   else if (!readerView.hidden) doCloseBook()
+  else if (isSelecting()) stopSelecting()
 }
 const syncBack = handleBack({
   onBack: closeTopLayer,
   isOpen: () => !readerView.hidden || !settingsModal.hidden || !syncModal.hidden
-    || !removeModal.hidden || !fileModal.hidden || !sayModal.hidden,
+    || !removeModal.hidden || !fileModal.hidden || !sayModal.hidden || isSelecting(),
 })
 
 async function pickEngine(file, format) {
@@ -1645,24 +1647,28 @@ document.getElementById('sync-pill-close').addEventListener('click', () => {
   refreshSyncPill()
 })
 
-// ---------- removing a book (this device, or Drive as well) ----------
+// ---------- removing books (this device, or Drive as well) ----------
 const removeModal = document.getElementById('remove-modal')
+const removeHeading = document.getElementById('remove-heading')
 const removeTitle = document.getElementById('remove-title')
 const removeLocalBtn = document.getElementById('remove-local')
 const removeBothBtn = document.getElementById('remove-both')
 const removeStatus = document.getElementById('remove-status')
-let removing = null // the book the window is asking about
+let removing = null // the books the window is asking about
 
-async function askRemoveBook(id) {
+async function askRemoveBooks(ids) {
   const signedIn = googleConfig.isGoogleConfigured() && localStorage.getItem('everyread-drive-email')
   if (!signedIn) {
-    if (confirm(t('confirm_remove_book'))) await removeLocally(id)
+    const question = ids.length > 1 ? tf('confirm_remove_books', ids.length) : t('confirm_remove_book')
+    if (confirm(question)) await removeLocally(ids)
     return
   }
-  const book = await db.getBook(id)
-  if (!book) return
-  removing = book
-  removeTitle.textContent = book.title
+  const books = (await Promise.all(ids.map(id => db.getBook(id)))).filter(Boolean)
+  if (!books.length) return
+  removing = books
+  const many = books.length > 1
+  removeHeading.textContent = many ? t('remove_books_title') : t('remove_title')
+  removeTitle.textContent = many ? tf('n_books', books.length) : books[0].title
   removeStatus.textContent = ''
   removeLocalBtn.disabled = removeBothBtn.disabled = false
   removeModal.hidden = false
@@ -1674,33 +1680,41 @@ function closeRemoveModal() {
   removeModal.hidden = true
   syncBack()
 }
-async function removeLocally(id) {
-  await db.deleteBook(id)
-  await render()
+async function removeLocally(ids) {
+  try { for (const id of ids) await db.deleteBook(id) }
+  finally { await render() }
 }
 document.getElementById('remove-cancel').addEventListener('click', closeRemoveModal)
 removeModal.addEventListener('click', e => { if (e.target === removeModal) closeRemoveModal() })
 
 removeLocalBtn.addEventListener('click', async () => {
-  const { id } = removing
+  const ids = removing.map(b => b.id)
   closeRemoveModal()
-  await removeLocally(id)
+  await removeLocally(ids)
 })
 
-// Drive first: if that fails the book is still here, to try again
+// Drive first: if that fails the book is still here, to try again, and so are
+// those after it
 removeBothBtn.addEventListener('click', async () => {
-  const book = removing
+  const books = removing
+  let done = 0
   removeLocalBtn.disabled = removeBothBtn.disabled = true
   removeStatus.textContent = t('removing_from_drive')
   try {
     await ensureToken()
-    await deleteFromDrive(book.sha256)
-    await removeLocally(book.id)
+    for (const { id, sha256 } of books) {
+      if (removing !== books) break // cancelled: the rest stay
+      await deleteFromDrive(sha256)
+      await removeLocally([id])
+      done++
+    }
   } catch (e) {
-    showAppToast(tf('remove_drive_failed', e?.message ?? e))
+    const msg = e?.message ?? e
+    showAppToast(books.length > 1
+      ? tf('remove_drive_failed_n', books.length - done, msg) : tf('remove_drive_failed', msg))
   }
-  // it may have been closed meanwhile, and be asking about another book
-  if (removing === book) closeRemoveModal()
+  // it may have been closed meanwhile, and be asking about other books
+  if (removing === books) closeRemoveModal()
 })
 
 // ---------- sharing or downloading a book's file ----------
