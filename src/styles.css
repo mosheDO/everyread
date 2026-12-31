@@ -271,6 +271,18 @@ foliate-view.fixed-layout { margin-bottom: 20px; }
 }
 #reader-view.immersive #reader-topbar { transform: translateY(-110%); }
 #reader-view.immersive #seek-bar { transform: translateY(110%); }
+/* Tap mode of reading help: every sentence translates, so the text starts lower
+   and leaves an empty strip, as tall as the top bar, to tap for the bars */
+#reader-view.help-tap #reader-container > foliate-view { margin-top: 40px; } /* + its own 20px */
+#bars-strip {
+  display: none; position: absolute; top: 0; left: 0; right: 0; z-index: 4;
+  height: calc(60px + var(--safe-top)); padding: var(--safe-top) 0 0; border: none; background: none;
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+#reader-view.help-tap.immersive #bars-strip { display: flex; align-items: center; justify-content: center; }
+#bars-strip::before {
+  content: ''; width: 36px; height: 4px; border-radius: 2px; background: var(--fg); opacity: .3;
+}
 /* page number: only while the bars (which have their own) are hidden */
 #page-foot {
   position: absolute; left: 0; right: 0; bottom: var(--safe-bottom); z-index: 4;
@@ -297,6 +309,19 @@ foliate-view.fixed-layout { margin-bottom: 20px; }
 
 /* as wide as its longest text, so the slider keeps its size */
 #seek-label::after { content: attr(data-widest); display: block; height: 0; visibility: hidden; }
+
+/* while reading aloud: a row above the seek bar, sliding with it; what sits
+   above the seek bar moves up by --aloud-h */
+#aloud-bar {
+  position: absolute; left: 0; right: 0; bottom: 100%; height: 46px; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center; gap: 18px;
+  padding: 0 calc(12px + var(--safe-right)) 0 calc(12px + var(--safe-left));
+  background: var(--bg2); border-top: 1px solid rgba(128,128,128,.16);
+  font-size: 13px; color: var(--fg-dim); white-space: nowrap;
+}
+#aloud-bar[hidden] { display: none; }
+#reader-view:not(.immersive):has(#aloud-bar:not([hidden])) #selection-bar,
+#reader-view:not(.immersive):has(#aloud-bar:not([hidden])) ~ #sync-pill { --aloud-h: 46px; }
 
 /* ---------- reader sheet (menu) ---------- */
 #sheet-backdrop {
@@ -446,7 +471,7 @@ foliate-view::part(head) { background: transparent; }
 
 /* ---------- v0.3: text-selection bar ---------- */
 #selection-bar {
-  position: absolute; left: 50%; bottom: calc(64px + var(--safe-bottom)); z-index: 7;
+  position: absolute; left: 50%; bottom: calc(64px + var(--aloud-h, 0px) + var(--safe-bottom)); z-index: 7;
   transform: translateX(-50%);
   display: flex; align-items: center; gap: 10px;
   max-width: min(92%, 560px);
@@ -578,7 +603,7 @@ foliate-view::part(head) { background: transparent; }
 #reader-view:not([hidden]) ~ #sync-pill .btn::after { content: ''; position: absolute; inset: -14px 0 0; }
 /* the bars are out: just above the seek bar */
 #reader-view:not([hidden], .immersive) ~ #sync-pill {
-  bottom: calc(48px + var(--safe-bottom)); height: 28px; align-items: center;
+  bottom: calc(48px + var(--aloud-h, 0px) + var(--safe-bottom)); height: 28px; align-items: center;
   background: var(--bg2); border-radius: 8px;
 }
 
@@ -630,7 +655,7 @@ foliate-view::part(head) { background: transparent; }
   .sheet-tabs button { padding: 9px 8px; font-size: 13.5px; }
   #library-toolbar { padding: 0 10px 8px; }
   .continue-card { margin: 0 10px 8px; }
-  #selection-bar { bottom: calc(58px + var(--safe-bottom)); flex-direction: column; gap: 6px; width: max-content; }
+  #selection-bar { bottom: calc(58px + var(--aloud-h, 0px) + var(--safe-bottom)); flex-direction: column; gap: 6px; width: max-content; }
   #selection-text { flex: none; max-width: 100%; }
   .selection-actions { flex-wrap: wrap; justify-content: center; }
 }
