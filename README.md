@@ -131,6 +131,8 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   /ChromeOS, the app registers as a **file handler**: double-clicking an
   EPUB/PDF/etc. opens Everyread with the book. (Android's "Open with" chooser
   is reserved for native apps — the share sheet is the supported web-app path.)
+  On phones the empty library says which way works there, and *Opening books
+  from other apps* in Settings & help covers every device.
 - **Drive sync** *(premium preview)*: sign in with Google and back your whole
   library up to **your own Google Drive** — a visible "Everyread" folder with
   the book files plus a snapshot of positions, highlights, bookmarks and

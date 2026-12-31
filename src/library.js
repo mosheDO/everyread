@@ -4,6 +4,7 @@
 import * as db from './db.js'
 import { icon } from './icons.js'
 import { t, tf } from './i18n.js'
+import { openHint } from './platform.js'
 
 const grid = document.getElementById('library-grid')
 const emptyMsg = document.getElementById('empty-msg')
@@ -280,6 +281,13 @@ export async function render() {
     if (query) emptyMsg.textContent = t('no_match')
     else emptyMsg.innerHTML = t('empty_library_html')
     grid.append(emptyMsg)
+    const hintText = !query && openHint()
+    if (hintText) {
+      const hint = document.createElement('p')
+      hint.id = 'open-hint'
+      hint.textContent = hintText
+      grid.append(hint)
+    }
   }
 
   const reading = sorted.filter(b => !db.isFinished(states[b.id]))
