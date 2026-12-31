@@ -173,8 +173,12 @@ It works fully offline (books + engines are cached by the service worker).
 ## Deployment & CI
 
 Every pull request and push to `main` runs the full e2e suite in GitHub Actions,
-spread over four machines; pushes to `main` also publish `dist/` to GitHub Pages
-once all four pass (`.github/workflows/ci.yml`).
+spread over four machines. The app is built once, with the live site's settings,
+and all four test that build; on `main` the same files are then published to
+GitHub Pages (`.github/workflows/ci.yml`). Runs on `main` wait for each other, so
+an older version can't replace a newer one. If several are waiting, GitHub keeps
+only the newest, which includes the others' changes.
+
 The app is built with `base: '/everyread/'` so all assets, the manifest and
 the service worker resolve under the Pages path prefix.
 
@@ -192,7 +196,8 @@ users (the e2e suite stubs Google, so CI works without this):
    `https://moshedo.github.io`
 5. **Live site**: add the client ID as a repository *variable* named
    `VITE_GOOGLE_CLIENT_ID` (Settings → Secrets and variables → Actions →
-   Variables), then re-run the deploy. **Locally**: put
+   Variables), then re-run **all** jobs of the last run on `main`: the value is
+   built into the app. **Locally**: put
    `VITE_GOOGLE_CLIENT_ID=...` in `.env`. The ID is public by design; the
    client secret is not used.
 6. When it works, **publish** the consent screen (Audience → Publish app).
@@ -207,8 +212,8 @@ per device per day, no cookies and no script of theirs. Paths: `/everyread/` is
 the browser, `/everyread/installed` the installed app. Readers can turn it off in
 Settings & help. To enable it, create a GoatCounter account and add its site code
 (the name before `.goatcounter.com`) as a repository *variable* named
-`VITE_GOATCOUNTER_CODE`, then re-run the deploy. Without it nothing is counted
-and the switch is hidden.
+`VITE_GOATCOUNTER_CODE`, then re-run all jobs, as above. Without it nothing is
+counted and the switch is hidden. The tests can't reach the real counter.
 
 ## Testing
 
@@ -298,7 +303,7 @@ End-to-end browser suite — **682 checks, thirty-two journeys**:
   translator is in use; the online fallback and its daily limit
 - *visits* (stubbed GoatCounter): one count per day with nothing about the books
   in it, the switch that stops it, a retry when it was blocked, and no trace of it
-  in builds without a site code
+  without a site code (simulated, so it also holds for the live build)
 - *scripts*: books with code in their pages (inline scripts, event handlers,
   nested frames; reflowable and fixed-layout) open and turn pages, and none of
   that code runs, neither when the book is added nor when it is read
