@@ -46,6 +46,8 @@ export default {
     remove_bookmark: 'Remove bookmark',
     read_aloud: 'Read aloud', stop_reading: 'Stop reading aloud',
     no_tts: 'This browser cannot read aloud (no speech synthesis).',
+    speed: 'Speed', sleep_timer: 'Sleep timer', sleep_off: 'Off', sleep_minutes: n => `${n} min`,
+    sleep_chapter: 'End of chapter', sleep_left: n => `${n} min left`,
     voice: 'Reading voice', voice_auto: 'Automatic', voice_online: 'online',
     voice_online_note: 'This is an online voice: the text is sent to its provider as it is read.',
     sel_say: 'Say as…', sel_say_title: 'Correct how read aloud says this word',
@@ -117,6 +119,9 @@ export default {
     // settings & help window (library)
     settings_title: 'Settings & help',
     open: 'Open',
+    share_app: 'Share Everyread',
+    share_app_text: 'A free book reader that works offline',
+    link_copied: 'Link copied',
     help_heading: 'Help',
     about_add: 'Adding books',
     about_add_html: 'Tap <b>Add books</b> and choose EPUB, MOBI, AZW3, FB2, CBZ, PDF, TXT or MD files. On a computer you can also drag them onto the library. If you installed the app on an Android phone, you can share a book to Everyread from other apps. A book you already have is skipped.',

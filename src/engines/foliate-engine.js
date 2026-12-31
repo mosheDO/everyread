@@ -18,7 +18,7 @@ const LAYOUT_VERSION = 2 // raise when saved page counts become wrong or change 
  * Returns an engine handle:
  *   { metadata, getTOC, prev, next, goLeft, goRight, isRTL, goTo, goToFraction, getPages, goToPage, getTOCPage, setTheme, adjustFont, setTypography,
  *     search, selectMatch, clearSearch, addAnnotation, deleteAnnotation,
- *     getLocation, initTTS, getTTS, speakFromPage, clearSpoken, getSpokenLanguage, nextSection, destroy, engineKind: 'foliate' }
+ *     getLocation, initTTS, getTTS, speakFromPage, clearSpoken, getSpokenLanguage, getChapter, nextSection, destroy, engineKind: 'foliate' }
  * Callbacks: onRelocate, onCenterTap, onKeydown (keys pressed in the book),
  *    onSelection (text selected / cleared),
  *   onAnnotationClick (existing highlight tapped), onOverlayReady (section
@@ -103,14 +103,7 @@ export async function createFoliateReader({
   const help = createReadingHelp({
     view, translate, onError: onHelpError, onOffPage: onHelpOffPage,
   })
-  // while the middle of the page translates, this top strip shows the bars
-  const TOP_STRIP = 0.12
   let helpedAt = 0 // when a tap was last used for a translation
-  const visualY = (doc, e) => {
-    const frame = doc.defaultView.frameElement.getBoundingClientRect()
-    const page = view.getBoundingClientRect()
-    return (frame.top + e.clientY - page.top) / page.height
-  }
 
   // ---- tap-to-turn (foliate renders sections in iframes, so taps must be
   // captured per section document; swipes are left to the paginator) ----
@@ -153,7 +146,7 @@ export async function createFoliateReader({
       const side = x < width * 0.25 ? 'left' : x > width * 0.75 ? 'right' : null
       if (!side) {
         // with the bars up, a tap goes back to reading
-        if (!barsShown?.() && visualY(doc, e) > TOP_STRIP && help.tap(doc, e)) {
+        if (!barsShown?.() && help.tap(doc, e)) {
           helpedAt = Date.now()
           return
         }
@@ -607,6 +600,8 @@ export async function createFoliateReader({
       const count = letters => text.match(letters)?.length ?? 0
       return count(/[\u05d0-\u05ea]/g) > count(/[a-z]/gi) ? 'he' : declared
     },
+    // the Contents entry the page in view belongs to; null without one
+    getChapter: () => view.lastLocation?.tocItem?.href ?? null,
     nextSection: () => whenFree(() => view.renderer.nextSection()),
     setTheme: t => { currentTheme = t; applyStyles() },
     adjustFont: delta => {
