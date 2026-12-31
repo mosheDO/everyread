@@ -237,7 +237,8 @@ End-to-end browser suite — **682 checks, thirty-two journeys**:
 - *sync*: a stubbed Google sign-in + fake in-memory Drive prove the full
   round-trip — back up the library, wipe the device, restore it with
   reading positions intact; removing a book from the device only or from
-  Drive too, and what happens when Drive fails
+  Drive too, and what happens when Drive fails; a large book goes on after a lost
+  connection, and a folder that Drive lists in several pages is read whole
 - *devices*: two devices share one Drive — the furthest reading position wins
   whichever device backs up last, highlights and bookmarks of both are kept,
   and a deleted highlight stays deleted

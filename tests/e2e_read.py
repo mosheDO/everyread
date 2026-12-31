@@ -947,11 +947,42 @@ class FakeDrive:
         self.token = 'TEST-TOKEN'
         self.renew_after = None # after that many requests only `next_token` is accepted
         self.next_token = 'TOKEN-2'
+        self.page_size = 1000
+        self.sessions, self.puts = {}, [] # large uploads: open ones, and each request's (range, bytes)
+        self.trouble = [] # what happens to the next sends: 'drop' halfway, 'lose' the answer, 'gone'
     def create(self, name, parent=None, is_folder=False, content=b'', mime=''):
         fid, self.next_id = str(self.next_id), self.next_id + 1
         self.files[fid] = {'name': name, 'parent': parent, 'is_folder': is_folder,
                            'content': content, 'mime': mime}
         return fid
+
+def _drive_session(route, fake, sid):
+    """One request of a large upload, to the address its session got."""
+    import json as _json
+    req, s = route.request, fake.sessions.get(sid)
+    span, body = req.headers.get('content-range', ''), req.post_data_buffer or b''
+    fake.puts.append((span, len(body)))
+    if not s:
+        return route.fulfill(status=404, body='{}')
+    if not span.startswith('bytes */') and not s['id']:
+        first = int(span.split()[1].split('-')[0]) if span else 0
+        assert first == len(s['content']), (span, len(s['content']))
+        trouble = fake.trouble.pop(0) if fake.trouble else None
+        if trouble == 'gone':
+            del fake.sessions[sid]
+            return route.fulfill(status=404, body='{}')
+        s['content'] += body[:len(body) // 2] if trouble == 'drop' else body
+        if len(s['content']) == s['size']:
+            s['id'] = fake.create(s['meta']['name'], parent=(s['meta'].get('parents') or [None])[0],
+                                  content=s['content'])
+        if trouble:
+            return route.abort('connectionreset')
+    if s['id']:
+        return route.fulfill(status=200, content_type='application/json', body=_json.dumps({'id': s['id']}))
+    headers = {'access-control-expose-headers': 'Range'}
+    if s['content']:
+        headers['range'] = f"bytes=0-{len(s['content']) - 1}"
+    return route.fulfill(status=308, headers=headers, body='')
 
 def _drive_route(route, fake):
     from urllib.parse import urlparse, parse_qs
@@ -960,6 +991,8 @@ def _drive_route(route, fake):
     u = urlparse(req.url)
     q = parse_qs(u.query).get('q', [''])[0]
     path = u.path
+    if 'upload_id' in parse_qs(u.query): # needs no token, as in the real API
+        return _drive_session(route, fake, parse_qs(u.query)['upload_id'][0])
     if fake.renew_after is not None:
         fake.renew_after -= 1
         if fake.renew_after < 0:
@@ -984,19 +1017,26 @@ def _drive_route(route, fake):
         return route.fulfill(status=200, content_type=rec['mime'] or 'application/octet-stream',
                              body=rec['content'])
     if req.method == 'GET' and path.endswith('/files'):
-        out = []
-        if 'in parents' in q:
-            parent = q.split("'")[1]
-            out = [{'id': fid, 'name': rec['name'], 'size': len(rec['content'])}
-                   for fid, rec in fake.files.items() if rec['parent'] == parent]
-        elif 'name=' in q:
-            want = q.split("name='")[1].split("'")[0]
-            out = [{'id': fid, 'name': rec['name']}
-                   for fid, rec in fake.files.items()
-                   if rec['name'] == want and rec['is_folder'] and rec['parent'] is None]
+        name = q.split("name='")[1].split("'")[0] if 'name=' in q else None
+        parent = q.split("' in parents")[0].split("'")[-1] if 'in parents' in q else None
+        out = [{'id': fid, 'name': rec['name'], 'size': len(rec['content'])}
+               for fid, rec in fake.files.items()
+               if name in (None, rec['name']) and parent in (None, rec['parent'])]
+        start = int(parse_qs(u.query).get('pageToken', ['0'])[0])
+        end = start + fake.page_size
+        more = {'nextPageToken': str(end)} if end < len(out) else {}
         return route.fulfill(status=200, content_type='application/json',
-                             body=_json.dumps({'files': out}))
+                             body=_json.dumps({'files': out[start:end], **more}))
+    if path.startswith('/upload/') and 'uploadType=resumable' in u.query:
+        sid, fake.next_id = f'session-{fake.next_id}', fake.next_id + 1
+        fake.sessions[sid] = {'meta': _json.loads(req.post_data), 'content': b'', 'id': None,
+                              'size': int(req.headers['x-upload-content-length'])}
+        return route.fulfill(status=200, body='', headers={
+            'access-control-expose-headers': 'Location', 'location': f'{req.url}&upload_id={sid}'})
     if req.method in ('POST', 'PATCH') and path.startswith('/upload/'):
+        if len(req.post_data_buffer) > 5 * 1024 * 1024 + 2000:
+            return route.fulfill(status=413, content_type='application/json',
+                                 body='{"error": {"message": "too large for multipart"}}')
         # multipart upload (metadata + content) — must be checked BEFORE the
         # plain /files branch: the upload path also ends with '/files'
         ctype = req.headers.get('content-type', '')
@@ -1173,6 +1213,62 @@ def sync(p):
     sync_do('#sync-backup', 'Unsupported backup format')
     ok('a backup from a newer version is not overwritten', lib['content'] == b'{"version": 99}')
     lib['content'] = good
+
+    # ---- large books, a bad connection, and a folder listed in several pages ----
+    def add_large(name):
+        data = os.urandom(3 * 1024 * 1024).hex().encode() # 6 MB of text
+        n = page.locator('.book-card').count()
+        page.set_input_files('#file-input', {'name': f'{name}.txt', 'mimeType': 'text/plain', 'buffer': data})
+        cards(n + 1)
+        fake.puts.clear()
+        return data
+    def stored(data):
+        return [f['content'] for f in fake.files.values()].count(data)
+
+    data = add_large('Large')
+    sync_do('#sync-backup', 'Backed up 2 books')
+    ok('a book over 5 MB is uploaded in a session, unchanged',
+       stored(data) == 1 and fake.puts == [('', len(data))], str(fake.puts))
+
+    data, size = add_large('Dropped'), 6 * 1024 * 1024
+    fake.trouble = ['drop']
+    sync_do('#sync-backup', 'Backed up 3 books')
+    ok('after a lost connection only the missing part is sent', stored(data) == 1 and fake.puts == [
+        ('', size), (f'bytes */{size}', 0), (f'bytes {size // 2}-{size - 1}/{size}', size // 2)], str(fake.puts))
+
+    data = add_large('Answer lost')
+    fake.trouble = ['lose']
+    sync_do('#sync-backup', 'Backed up 4 books')
+    ok('a finished upload whose answer was lost is not sent again',
+       stored(data) == 1 and fake.puts == [('', size), (f'bytes */{size}', 0)], str(fake.puts))
+
+    data = add_large('Session gone')
+    fake.trouble = ['gone']
+    sync_do('#sync-backup', 'Backed up 5 books')
+    ok('an upload session that is gone is replaced by a new one',
+       stored(data) == 1 and fake.puts == [('', size)] * 2, str(fake.puts))
+
+    before = sorted(f['name'] for f in fake.files.values())
+    fake.page_size = 1
+    sync_do('#sync-backup', 'Backed up 5 books')
+    ok('a folder listed in several pages: nothing is uploaded twice',
+       sorted(f['name'] for f in fake.files.values()) == before, str(len(fake.files) - len(before)))
+    for left in (4, 3, 2, 1):
+        card = page.locator('.book-card').filter(has_not_text='Large').first
+        card.hover()
+        card.locator('.card-delete').click()
+        page.wait_for_selector('#remove-modal:not([hidden])')
+        page.click('#remove-local')
+        cards(left)
+    sync_do('#sync-restore', 'Restored 4 books')
+    ok('and every book in it is restored', page.locator('.book-card').count() == 5)
+    for left in (4, 3, 2, 1):
+        card = page.locator('.book-card').first
+        card.hover()
+        card.locator('.card-delete').click()
+        page.wait_for_selector('#remove-modal:not([hidden])')
+        page.click('#remove-local')
+        cards(left)
 
     # signed out: the plain confirmation; and a closed Google window is reported
     page.click('#sync-btn')

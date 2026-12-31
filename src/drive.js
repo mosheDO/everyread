@@ -98,6 +98,12 @@ async function requestToken(interactive = true) {
   })
 }
 
+async function apiError(res) {
+  let detail = ''
+  try { detail = (await res.json())?.error?.message ?? '' } catch { /* not json */ }
+  return new Error(`Drive API ${res.status}: ${detail}`)
+}
+
 /** An authorized request. The token is looked up every time, so a backup
  *  longer than its lifetime goes on with a new one. */
 async function driveFetch(url, { method = 'GET', headers = {}, body } = {}) {
@@ -109,11 +115,7 @@ async function driveFetch(url, { method = 'GET', headers = {}, body } = {}) {
     if (cached) cached.expiresAt = 0
     res = await send()
   }
-  if (!res.ok) {
-    let detail = ''
-    try { detail = (await res.json())?.error?.message ?? '' } catch { /* not json */ }
-    throw new Error(`Drive API ${res.status}: ${detail}`)
-  }
+  if (!res.ok) throw await apiError(res)
   return res
 }
 
@@ -143,30 +145,89 @@ export async function ensureFolder(name, parent = null) {
   return id
 }
 
-/** List the (id, name, size) of a folder's children. */
+/** List the (id, name, size) of all of a folder's children. */
 export async function listChildren(folderId) {
   const q = `'${folderId}' in parents and trashed=false`
-  const res = await driveFetch(
-    `${API_ROOT}/files?q=${encodeURIComponent(q)}&fields=files(id,name,size)&pageSize=1000`)
-  const { files } = await res.json()
-  return files ?? []
+  const url = `${API_ROOT}/files?q=${encodeURIComponent(q)}`
+    + '&fields=nextPageToken,files(id,name,size)&pageSize=1000'
+  const all = []
+  let next = null
+  do {
+    const res = await driveFetch(next ? `${url}&pageToken=${encodeURIComponent(next)}` : url)
+    const { files, nextPageToken } = await res.json()
+    all.push(...files ?? [])
+    next = nextPageToken
+  } while (next)
+  return all
 }
 
-/** Create or update a file with binary content (multipart upload).
- *  Returns the file id. */
+const MULTIPART_MAX = 5 * 1024 * 1024 // Google's limit for sending a file in one request
+const MAX_FAILURES = 5 // in a row, with nothing arriving in between
+
+/** Send a large file in an upload session: after a lost connection it goes on
+ *  from what has arrived. Returns the file id. */
+async function uploadResumable(url, method, meta, mime, blob, restart = true) {
+  const { size } = blob
+  const start = await driveFetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json; charset=UTF-8',
+      'X-Upload-Content-Type': mime, 'X-Upload-Content-Length': String(size) },
+    body: meta,
+  })
+  const session = start.headers.get('Location')
+  if (!session) throw new Error('Drive API: no upload session')
+  let sent = 0, failures = 0
+  let asking = false // how much has arrived, instead of sending
+  for (;;) {
+    let res = null, error
+    try {
+      // the address is the authorization: a token may expire on the way
+      res = await fetch(session, {
+        method: 'PUT',
+        headers: asking ? { 'Content-Range': `bytes */${size}` }
+          : sent ? { 'Content-Range': `bytes ${sent}-${size - 1}/${size}` } : {},
+        body: asking ? null : blob.slice(sent),
+      })
+      if (res.ok) return (await res.json()).id
+    } catch (e) {
+      res = null
+      error = e
+    }
+    if (res?.status === 308) { // unfinished; without a Range nothing has arrived
+      const arrived = Number(res.headers.get('Range')?.split('-')[1] ?? -1) + 1
+      const progress = arrived > sent
+      sent = arrived
+      if (progress) failures = 0
+      if (sent < size && (asking || progress)) {
+        asking = false
+        continue
+      }
+    } else if (res && (res.status === 404 || res.status === 410) && restart) {
+      return uploadResumable(url, method, meta, mime, blob, false) // the session is gone
+    } else if (res && res.status !== 408 && res.status !== 429 && res.status < 500) {
+      throw await apiError(res)
+    }
+    if (++failures >= MAX_FAILURES) throw error ?? await apiError(res)
+    await new Promise(r => setTimeout(r, 1000 * 2 ** (failures - 1)))
+    asking = true
+  }
+}
+
+/** Create or update a file with binary content. Returns the file id. */
 export async function uploadFile(name, mime, blob, { parentId, existingId } = {}) {
-  const boundary = 'everyread' + Date.now()
   // Drive rejects `parents` in an update: the file stays where it is
   const meta = JSON.stringify({ name, ...(parentId && !existingId ? { parents: [parentId] } : {}) })
+  const target = `${UPLOAD_ROOT}/files${existingId ? `/${existingId}` : ''}?uploadType=`
+  const method = existingId ? 'PATCH' : 'POST'
+  if (blob.size > MULTIPART_MAX)
+    return uploadResumable(`${target}resumable`, method, meta, mime, blob)
+  const boundary = 'everyread' + Date.now()
   const head = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n`
     + `--${boundary}\r\nContent-Type: ${mime}\r\n\r\n`
   const tail = `\r\n--${boundary}--`
   const body = new Blob([head, blob, tail])
-  const url = existingId
-    ? `${UPLOAD_ROOT}/files/${existingId}?uploadType=multipart`
-    : `${UPLOAD_ROOT}/files?uploadType=multipart`
-  const res = await driveFetch(url, {
-    method: existingId ? 'PATCH' : 'POST',
+  const res = await driveFetch(`${target}multipart`, {
+    method,
     headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
     body,
   })

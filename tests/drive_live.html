@@ -73,6 +73,13 @@ run.onclick = async () => {
       check(await same(await drive.downloadFile(bookId), book), 'bytes differ'))
     await step('Download the updated file: the new content', async () =>
       check(await same(await drive.downloadFile(id), second), 'bytes differ'))
+    // getRandomValues() gives at most 65536 bytes at a time
+    const large = new Uint8Array(6 * 1024 * 1024)
+    for (let i = 0; i < large.length; i += 65536) crypto.getRandomValues(large.subarray(i, i + 65536))
+    await step('Upload a large file (6 MB) in a session, and download it: identical', async () => {
+      const largeId = await drive.uploadFile('large.pdf', 'application/pdf', new Blob([large]), { parentId: folder })
+      check(await same(await drive.downloadFile(largeId), large), 'bytes differ')
+    })
     await step('Move a file to the trash', async () => {
       await drive.trashFile(bookId)
       check(!(await drive.listChildren(sub)).length, 'it is still listed')
