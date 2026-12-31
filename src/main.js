@@ -1945,6 +1945,27 @@ fileShareBtn.addEventListener('click', async () => {
   } finally { fileShareBtn.disabled = false }
 })
 
+// ---------- sharing the app itself ----------
+const APP_URL = 'https://moshedo.github.io/everyread/'
+const shareAppBtn = document.getElementById('share-app')
+shareAppBtn.addEventListener('click', async () => {
+  shareAppBtn.disabled = true // a second share while one is open is refused
+  try {
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: 'Everyread', text: t('share_app_text'), url: APP_URL })
+        return
+      } catch (e) {
+        if (e?.name === 'AbortError') return // they closed the share sheet
+      }
+    }
+    await navigator.clipboard.writeText(APP_URL)
+    showAppToast(t('link_copied'))
+  } catch {
+    showAppToast(APP_URL) // copying was refused: at least show the link
+  } finally { shareAppBtn.disabled = false }
+})
+
 // ---------- reading streak display ----------
 const statsRow = document.getElementById('stats-streak')
 const fmtMinutes = s => {

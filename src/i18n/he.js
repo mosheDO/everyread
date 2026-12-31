@@ -116,6 +116,9 @@ export default {
     // settings & help window (library)
     settings_title: 'הגדרות ועזרה',
     open: 'פתיחה',
+    share_app: 'שיתוף Everyread',
+    share_app_text: 'קורא ספרים חינמי שעובד גם בלי אינטרנט',
+    link_copied: 'הקישור הועתק',
     help_heading: 'עזרה',
     about_add: 'הוספת ספרים',
     about_add_html: 'הקישו על <b>הוספת ספרים</b> ובחרו קובצי EPUB, MOBI, AZW3, FB2, CBZ, PDF, TXT או MD. במחשב אפשר גם לגרור אותם אל הספרייה. אם התקנתם את האפליקציה בטלפון אנדרואיד, אפשר לשתף אליה ספרים מאפליקציות אחרות. ספר שכבר נמצא בספרייה לא יתווסף שוב.',

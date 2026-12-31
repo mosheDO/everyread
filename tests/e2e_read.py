@@ -2049,6 +2049,38 @@ def settings(p):
     page.wait_for_selector('#sync-modal', state='hidden')
     ok('one Back closes that', visible(page, '#library-view'))
 
+    # ---- sharing the app: the share sheet, or else a copied link ----
+    APP = 'https://moshedo.github.io/everyread/'
+    def share_app(share, copy):
+        """Tap Share with these stand-ins; returns [shared, copied, toast]."""
+        page.evaluate("""([share, copy]) => {
+            window.shared = []; window.copied = []
+            document.querySelector('#dup-toast').hidden = true
+            const stub = (name, value) => Object.defineProperty(navigator, name, { value, configurable: true })
+            stub('share', share === 'none' ? undefined : async d => {
+                shared.push(d.url)
+                if (share !== 'ok') throw new DOMException('test', share)
+            })
+            stub('clipboard', { writeText: async s => {
+                if (!copy) throw new DOMException('test', 'NotAllowedError')
+                copied.push(s)
+            } })
+        }""", [share, copy])
+        page.click('#share-app')
+        page.wait_for_function("() => !document.querySelector('#share-app').disabled")
+        return page.evaluate("""() => [shared, copied,
+            document.querySelector('#dup-toast:not([hidden]) span')?.textContent ?? '']""")
+    page.click('#settings-btn')
+    for name, share, copy, want in (
+            ('Share opens the share sheet with the app link', 'ok', True, [[APP], [], '']),
+            ('closing the share sheet does nothing more', 'AbortError', True, [[APP], [], '']),
+            ('a refused share copies the link', 'NotAllowedError', True, [[APP], [APP], 'Link copied']),
+            ('without a share sheet the link is copied', 'none', True, [[], [APP], 'Link copied']),
+            ('if copying is refused the link is shown', 'none', False, [[], [], APP])):
+        got = share_app(share, copy)
+        ok(name, got == want, str(got))
+    page.reload(wait_until='networkidle')
+
     # ---- the next book uses them; the Aa tab has its controls back ----
     def open_book(title):
         page.locator('.book-card', has_text=title).click()
