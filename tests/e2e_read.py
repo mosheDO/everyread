@@ -2245,7 +2245,7 @@ def settings(p):
         for i in range(topics.count()):
             if topics.nth(i).get_attribute('open') is None:
                 topics.nth(i).locator('summary').tap()
-        ok(f'five help topics open ({lang})', topics.count() == 5
+        ok(f'six help topics open ({lang})', topics.count() == 6
            and all(len(x) > 80 for x in page.locator('.help-topics p:visible').all_inner_texts())
            and word in topics.last.inner_text())
         off = page.evaluate("""() => { const c = document.querySelector('#settings-modal .sync-card').getBoundingClientRect()
@@ -2258,6 +2258,28 @@ def settings(p):
         topics.last.scroll_into_view_if_needed()
         page.screenshot(path=f'{SHOTS}/42-help-{lang}.png')
         page.tap('#settings-close')
+
+    # ---- how to open a book from another app, for the device at hand ----
+    computer = browser.new_context(viewport={'width': 1280, 'height': 900}, locale='en-US')
+    tab = computer.new_page()
+    tab.goto(BASE, wait_until='networkidle')
+    ok('a computer gets no hint about phones', visible(tab, '#empty-msg') and tab.locator('#open-hint').count() == 0)
+    computer.close()
+    for device, lang, says in (('Pixel 7', 'en-US', 'install Everyread'), ('iPhone 13', 'en-US', 'Save it to Files'),
+                               ('Pixel 7', 'he-IL', 'התקינו את Everyread'), ('iPhone 13', 'he-IL', 'שמרו אותו')):
+        phone = browser.new_context(**{**p.devices[device], 'locale': lang})
+        tab = phone.new_page()
+        tab.goto(BASE, wait_until='networkidle')
+        hint = tab.locator('#open-hint').inner_text()
+        ok(f'the empty library says how on {device} ({lang})', says in hint, hint)
+        tab.screenshot(path=f'{SHOTS}/43-open-hint-{device.split()[0]}-{lang}.png')
+        tab.tap('#settings-btn')
+        tab.tap('#about-open summary')
+        ok(f'and so does help ({device}, {lang})', tab.locator('#about-open p').is_visible()
+           and ('Android' if lang == 'en-US' else 'אנדרואיד') in tab.locator('#about-open').inner_text())
+        tab.locator('#about-open').scroll_into_view_if_needed()
+        tab.screenshot(path=f'{SHOTS}/44-open-help-{device.split()[0]}-{lang}.png')
+        phone.close()
     browser.close()
     print(f'SETTINGS: {len(PASS) - pass_before} checks passed')
 

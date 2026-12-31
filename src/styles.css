@@ -106,6 +106,7 @@ option { background: var(--card); color: var(--fg); }
 }
 #library-grid.empty { display: block; }
 #empty-msg { color: var(--fg-dim); text-align: center; margin-top: 15vh; line-height: 1.7; }
+#open-hint { color: var(--fg-dim); text-align: center; margin-top: 18px; line-height: 1.7; }
 
 .book-card {
   background: var(--card);
