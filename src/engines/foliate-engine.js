@@ -18,7 +18,7 @@ const LAYOUT_VERSION = 2 // raise when saved page counts become wrong or change 
  * Returns an engine handle:
  *   { metadata, getTOC, prev, next, goLeft, goRight, isRTL, goTo, goToFraction, getPages, goToPage, getTOCPage, setTheme, adjustFont, setTypography,
  *     search, selectMatch, clearSearch, addAnnotation, deleteAnnotation,
- *     getLocation, initTTS, getTTS, speakFromPage, clearSpoken, getSpokenLanguage, nextSection, destroy, engineKind: 'foliate' }
+ *     getLocation, initTTS, getTTS, speakFromPage, clearSpoken, getSpokenLanguage, getChapter, nextSection, destroy, engineKind: 'foliate' }
  * Callbacks: onRelocate, onCenterTap, onKeydown (keys pressed in the book),
  *    onSelection (text selected / cleared),
  *   onAnnotationClick (existing highlight tapped), onOverlayReady (section
@@ -607,6 +607,8 @@ export async function createFoliateReader({
       const count = letters => text.match(letters)?.length ?? 0
       return count(/[\u05d0-\u05ea]/g) > count(/[a-z]/gi) ? 'he' : declared
     },
+    // the Contents entry the page in view belongs to; null without one
+    getChapter: () => view.lastLocation?.tocItem?.href ?? null,
     nextSection: () => whenFree(() => view.renderer.nextSection()),
     setTheme: t => { currentTheme = t; applyStyles() },
     adjustFont: delta => {

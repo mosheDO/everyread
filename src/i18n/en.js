@@ -46,6 +46,8 @@ export default {
     remove_bookmark: 'Remove bookmark',
     read_aloud: 'Read aloud', stop_reading: 'Stop reading aloud',
     no_tts: 'This browser cannot read aloud (no speech synthesis).',
+    speed: 'Speed', sleep_timer: 'Sleep timer', sleep_off: 'Off', sleep_minutes: n => `${n} min`,
+    sleep_chapter: 'End of chapter', sleep_left: n => `${n} min left`,
     voice: 'Reading voice', voice_auto: 'Automatic', voice_online: 'online',
     voice_online_note: 'This is an online voice: the text is sent to its provider as it is read.',
     sel_say: 'Say as…', sel_say_title: 'Correct how read aloud says this word',

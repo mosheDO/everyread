@@ -47,6 +47,12 @@ export function createWakeLock({ busy }) {
   })
   return {
     active,
+    /** The reader fell asleep: until the next sign of them the phone decides. */
+    rest() {
+      awake = false
+      clearTimeout(timer)
+      release()
+    },
     start() { reading = true; active() },
     stop() {
       reading = awake = false

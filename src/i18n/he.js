@@ -45,6 +45,8 @@ export default {
     remove_bookmark: 'הסרת הסימנייה',
     read_aloud: 'הקראה', stop_reading: 'עצירת ההקראה',
     no_tts: 'הדפדפן הזה אינו תומך בהקראה.',
+    speed: 'מהירות', sleep_timer: 'טיימר שינה', sleep_off: 'כבוי', sleep_minutes: n => `${n} דק׳`,
+    sleep_chapter: 'סוף הפרק', sleep_left: n => `עוד ${n} דק׳`,
     voice: 'קול להקראה', voice_auto: 'אוטומטי', voice_online: 'מקוון',
     voice_online_note: 'זה קול מקוון: הטקסט נשלח לספק הקול בזמן ההקראה.',
     sel_say: 'הגייה…', sel_say_title: 'תיקון ההגייה של המילה בהקראה',
