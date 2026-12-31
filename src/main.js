@@ -503,7 +503,7 @@ async function closeBook() {
   stopTTS()
   try { engine?.clearSearch?.() } catch { /* pdf/text engines don't have it */ }
   hideSelectionBar()
-  readerView.classList.remove('immersive')
+  readerView.classList.remove('immersive', 'help-tap')
   // flush any debounced progress write so the card is immediately accurate
   clearTimeout(saveTimer)
   try {
@@ -549,7 +549,8 @@ function toggleImmersive() {
   wakeLock.active()
   readerView.classList.toggle('immersive')
 }
-/** The reader turned a page: back to reading, uncover the text. */
+document.getElementById('bars-strip').addEventListener('click', toggleImmersive)
+/** Back to reading (a page was turned, reading help switched on): uncover the text. */
 function hideBars() { if (readerSheet.hidden) readerView.classList.add('immersive') }
 
 // ---------- position readouts ----------
@@ -948,6 +949,7 @@ function showHelp(status = helpShownStatus) {
   helpShownStatus = status
   document.getElementById('help-row').hidden = helpBtn.hidden = !engine?.canHelp
   helpBtn.classList.toggle('active', helpMode !== 'off')
+  readerView.classList.toggle('help-tap', helpMode === 'tap')
   helpBtn.setAttribute('aria-pressed', String(helpMode !== 'off'))
   for (const b of helpModeRow.children) {
     b.classList.toggle('active', b.dataset.help === helpMode)
@@ -956,7 +958,7 @@ function showHelp(status = helpShownStatus) {
   helpStatus.textContent = status === 'same' ? tf('help_same_language', langName(bookLang()))
     : status === 'ready' ? t('help_on_device')
       : status === 'download' ? t('help_needs_download') : t('help_online')
-  // in Tap mode the middle of the page translates; its top shows the bars
+  // in Tap mode the middle of the page translates; the strip above it shows the bars
   const tapping = helpMode === 'tap'
   document.getElementById('guide-center-label').textContent = tapping ? t('help_center') : t('guide_center')
   document.getElementById('guide-help').hidden = !tapping
@@ -976,6 +978,7 @@ helpBtn.addEventListener('click', () => {
   if (bookLang() === translateTarget()) openSheet('settings')
   chooseHelp(helpMode !== 'off' ? 'off'
     : localStorage.getItem(HELP_LAST_KEY) === 'all' ? 'all' : 'tap')
+  if (helpChoice() !== 'off') hideBars()
 })
 
 // points in the reading direction of the UI

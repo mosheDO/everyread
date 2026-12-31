@@ -3601,6 +3601,8 @@ def help_pages(p):
         ok('turning help on fetches the language once', page.evaluate(
             "() => localStorage.getItem('stub-translator')") == 'available')
         hide(page)
+        page.wait_for_timeout(500)
+        tap0 = page.evaluate(START) # its pages are shorter: they end earlier
         tap_words(page, 'exists so that')
         has(page, 1)
         out = page.evaluate(HOSTS)[0]
@@ -3621,7 +3623,7 @@ def help_pages(p):
         tap_words(page, 'exists so that')
         has(page, 0)
         ok('tapping again hides it and restores the text',
-           page.evaluate(START) == state0, page.evaluate(START))
+           page.evaluate(START) == tap0, page.evaluate(START))
         # a sentence in the middle of a paragraph splits its text
         tap_words(page, 'paragraph 1 of')
         has(page, 1)
@@ -3798,6 +3800,87 @@ def help_pages(p):
 
 def help_limits(p):
     def part(open_book, launch, bars, hide, choose, close, turn, has, tap_words):
+        print('[reading help] from the first line of a page to the last')
+        # middle of the first and last line on the page, and the top of the first
+        LINES = """() => { const v = document.querySelector('foliate-view'), pg = v.getBoundingClientRect()
+            const d = v.renderer.getContents()[0].doc, f = d.defaultView.frameElement.getBoundingClientRect()
+            const w = d.createTreeWalker(d.body, 4), out = []
+            for (let n = w.nextNode(); n; n = w.nextNode()) {
+                const r = d.createRange(); r.selectNodeContents(n)
+                for (const b of r.getClientRects()) {
+                    const x = f.left + b.left + b.width / 2
+                    if (b.width > 150 && x > pg.left && x < pg.right) out.push([x, f.top + b.top + b.height / 2, f.top + b.top]) } }
+            out.sort((a, b) => a[1] - b[1])
+            return { first: out[0], last: out.at(-1), top: out[0][2] } }"""
+        IMMERSIVE = "() => document.getElementById('reader-view').classList.contains('immersive')"
+        TRANSLATION = """() => { const d = document.querySelector('foliate-view').renderer.getContents()[0].doc
+            const f = d.defaultView.frameElement.getBoundingClientRect(), b = d.querySelector('er-translation').getBoundingClientRect()
+            return [f.left + b.left + b.width / 2, f.top + b.top + b.height / 2] }"""
+        SHOWN = "() => document.getElementById('dict-pop').hidden ? 0 : 1"
+        for name, opts in (('phone', {}), ('landscape', {'viewport': {'width': 800, 'height': 360}}),
+                           ('Hebrew', {'file': HEBREW})):
+            file = opts.pop('file', EPUB)
+            ctx, page = launch(**opts)
+            if file != EPUB:
+                page.evaluate("() => localStorage.setItem('everyread-translate-target', 'en')")
+                page.reload(wait_until='networkidle')
+            open_book(page, file)
+            page.evaluate("() => document.querySelector('foliate-view').renderer.next()")
+            page.wait_for_timeout(700)
+            page.wait_for_function(SETTLED)
+            start, off_top = page.evaluate(START), page.evaluate(LINES)['top']
+            bars(page)
+            page.locator('#help-btn').tap()
+            page.wait_for_selector('#help-btn.active')
+            page.wait_for_selector('#reader-view.immersive')
+            ok(f'{name}: switching it on closes the bars', True)
+            page.wait_for_timeout(500)
+            lines = page.evaluate(LINES)
+            strip = page.evaluate("() => document.getElementById('bars-strip').getBoundingClientRect().bottom")
+            ok(f'{name}: no text in the strip at the top', lines['top'] >= strip - 1, f"{lines['top']} vs {strip}")
+            page.screenshot(path=f'{SHOTS}/26-help-strip-{name}.png')
+            for which in ('first', 'last'):
+                page.touchscreen.tap(*page.evaluate(LINES)[which][:2])
+                page.wait_for_function(f"() => (({HOSTS})()).some(x => x !== '…') || ({SHOWN})()")
+                page.wait_for_timeout(400) # one that lands off the page moves to the popup
+                ok(f'{name}: the {which} line translates and the bars stay away', page.evaluate(IMMERSIVE))
+                if page.evaluate(SHOWN): page.locator('#dict-close').tap()
+                else: page.touchscreen.tap(*page.evaluate(TRANSLATION))
+                has(page, 0)
+                page.wait_for_timeout(200)
+            before = page.evaluate(START)
+            for at in (.5, .06, .94):
+                page.touchscreen.tap(page.viewport_size['width'] * at, 30)
+                page.wait_for_selector('#reader-view:not(.immersive)')
+                page.wait_for_timeout(350)
+                bar = page.evaluate("() => document.getElementById('reader-topbar').getBoundingClientRect().bottom")
+                assert page.evaluate(LINES)['top'] >= bar - 1, 'the top bar covers text'
+                hide(page)
+            ok(f'{name}: the strip shows the bars, over no text, without turning the page',
+               page.evaluate(START) == before)
+            choose(page, 'off')
+            page.wait_for_timeout(500)
+            ok(f'{name}: off again, the text is back where it was',
+               page.evaluate(START) == start and abs(page.evaluate(LINES)['top'] - off_top) < 1,
+               page.evaluate(START))
+            if name == 'phone':
+                choose(page, 'tap')
+                page.wait_for_timeout(500)
+                here = page.evaluate(TOP_TEXT)
+                for _ in range(2):
+                    close(page)
+                    open_book(page)
+                    assert page.evaluate(TOP_TEXT) == here, page.evaluate(TOP_TEXT)
+                ok('reopening keeps the place', True, here)
+                close(page)
+                page.set_input_files('#file-input', PDF)
+                page.locator('.book-card').filter(has_text='test-doc').tap()
+                page.wait_for_selector('#reader-view[data-ready]')
+                ok('a PDF has no strip', not visible(page, '#bars-strip')
+                   and not page.locator('#reader-view.help-tap').count())
+            ok(f'{name}: no page errors', page.errors == [], str(page.errors[:2]))
+            ctx.close()
+
         print('[reading help] sentence at the bottom of the page')
         ctx, page = launch(viewport={'width': 412, 'height': 560})
         open_book(page, EPUB)

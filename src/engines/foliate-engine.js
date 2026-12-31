@@ -103,14 +103,7 @@ export async function createFoliateReader({
   const help = createReadingHelp({
     view, translate, onError: onHelpError, onOffPage: onHelpOffPage,
   })
-  // while the middle of the page translates, this top strip shows the bars
-  const TOP_STRIP = 0.12
   let helpedAt = 0 // when a tap was last used for a translation
-  const visualY = (doc, e) => {
-    const frame = doc.defaultView.frameElement.getBoundingClientRect()
-    const page = view.getBoundingClientRect()
-    return (frame.top + e.clientY - page.top) / page.height
-  }
 
   // ---- tap-to-turn (foliate renders sections in iframes, so taps must be
   // captured per section document; swipes are left to the paginator) ----
@@ -153,7 +146,7 @@ export async function createFoliateReader({
       const side = x < width * 0.25 ? 'left' : x > width * 0.75 ? 'right' : null
       if (!side) {
         // with the bars up, a tap goes back to reading
-        if (!barsShown?.() && visualY(doc, e) > TOP_STRIP && help.tap(doc, e)) {
+        if (!barsShown?.() && help.tap(doc, e)) {
           helpedAt = Date.now()
           return
         }

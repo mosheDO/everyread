@@ -71,9 +71,9 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
 - **Reading help** (EPUB/MOBI/FB2; the 文A button or the Aa tab): translations
   inside the page, for reading a whole book in a language you are still
   learning. **Tap** shows a sentence's translation right under it (tap again to
-  hide; tap the top of the page for the bars). **Show all** puts one under every
-  paragraph, and shows percentages instead of page numbers. Uses the browser's
-  built-in [Translator API](https://developer.chrome.com/docs/ai/translator-api)
+  hide); the text starts a little lower, and tapping the empty strip above it
+  shows the bars. **Show all** puts one under every paragraph, and shows
+  percentages instead of page numbers. Uses the browser's built-in [Translator API](https://developer.chrome.com/docs/ai/translator-api)
   where there is one (Chrome on desktop, and on some Android phones): on-device,
   no limit, nothing sent. Elsewhere only Tap works, and each tapped sentence goes
   to MyMemory (5,000 free characters a day). Translations are kept on the device,
@@ -288,8 +288,8 @@ End-to-end browser suite — **648 checks, thirty-one journeys**:
   stored wrongly before; downloading and sharing a book from its card and from
   the reader, including cancelled and refused shares (the share sheet is stubbed)
 - *help_pages*, *help_limits* (stubbed translators): sentence and whole-page
-  translations; positions, highlights, page numbers, search and read-aloud are
-  the same with and without them; nothing goes online while the on-device
+  translations, from the first line of a page to the last; positions, highlights,
+  page numbers, search and read-aloud are the same with and without them; nothing goes online while the on-device
   translator is in use; the online fallback and its daily limit
 - *visits* (stubbed GoatCounter): one count per day with nothing about the books
   in it, the switch that stops it, a retry when it was blocked, and no trace of it
