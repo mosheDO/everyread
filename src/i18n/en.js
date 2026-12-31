@@ -117,6 +117,9 @@ export default {
     // settings & help window (library)
     settings_title: 'Settings & help',
     open: 'Open',
+    share_app: 'Share Everyread',
+    share_app_text: 'A free book reader that works offline',
+    link_copied: 'Link copied',
     help_heading: 'Help',
     about_add: 'Adding books',
     about_add_html: 'Tap <b>Add books</b> and choose EPUB, MOBI, AZW3, FB2, CBZ, PDF, TXT or MD files. On a computer you can also drag them onto the library. If you installed the app on an Android phone, you can share a book to Everyread from other apps. A book you already have is skipped.',

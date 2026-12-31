@@ -119,6 +119,8 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
 - **Share or download a book**: ⤓ on a card, or *Book file* in the Aa tab, gives
   the original file back under a readable name. Share appears only where the
   browser can share that kind of file; Download works for all of them.
+- **Share the app**: *Share Everyread* in Settings & help opens the device's share
+  sheet with the app's link, or copies the link where there is none.
 - **Receiving books from the OS**: on Android, share a book file to Everyread
   (Files → long-press → **Share → Everyread**) and it imports automatically —
   the service worker catches the share without any server. On desktop Chrome
