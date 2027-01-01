@@ -392,6 +392,16 @@
       </form>
     </div>
 
+    <!-- read aloud has no voice for the book's language: how to add one -->
+    <div id="voice-modal" hidden>
+      <div class="sync-card" role="dialog" aria-modal="true" aria-labelledby="voice-heading">
+        <h3 id="voice-heading"></h3>
+        <p class="sync-sub" data-i18n="no_voice_explain">Read aloud uses the voices of your device, and it has none for this book’s language. To add one:</p>
+        <ol id="voice-steps"></ol>
+        <button id="voice-close" class="btn primary" data-i18n="close">Close</button>
+      </div>
+    </div>
+
     <!-- signed in to Drive, but Google needs a tap before syncing -->
     <div id="sync-pill" hidden>
       <button id="sync-pill-go" class="btn small primary" data-i18n="tap_to_sync">Tap to sync</button>

@@ -1,8 +1,9 @@
 // Which way of opening a book from another app this device has. Phones do not
 // list web apps under "Open with": Android can share to the installed app, and
-// an iPhone or iPad can only add books from inside it.
+// an iPhone or iPad can only add books from inside it. Also: how to add a voice
+// for read aloud, which every system keeps somewhere else.
 
-import { t } from './i18n.js'
+import { t, tf } from './i18n.js'
 
 const ua = navigator.userAgent
 const isAndroid = /Android/i.test(ua)
@@ -15,4 +16,13 @@ export function openHint() {
   if (!isAndroid) return null
   return matchMedia('(display-mode: standalone)').matches
     ? t('open_hint_android') : t('open_hint_android_browser')
+}
+
+/** The steps that add a voice for a language (its name) on this device. */
+export function voiceSteps(lang) {
+  if (isIOS) return tf('voice_steps_ios', lang)
+  if (isAndroid) return tf('voice_steps_android', lang)
+  if (/Windows/.test(ua)) return tf('voice_steps_windows', lang)
+  if (/Macintosh/.test(ua)) return tf('voice_steps_mac', lang)
+  return tf('voice_steps_other', lang)
 }
