@@ -25,11 +25,11 @@ const COLLAPSED = 'everyread-finished-collapsed'
 
 let openHandler = null
 
-/** `onDelete` and `onFinish` get a list of ids; `onSelecting` is called when
+/** `onDelete`, `onFinish` and `onFile` get a list of ids; `onSelecting` is called when
  *  selecting starts or ends. */
 export function initLibrary({ onOpen, onDelete, onFinish, onFile, onSelecting }) {
   openHandler = onOpen
-  initSelection({ onDelete, onFinish, onSelecting })
+  initSelection({ onDelete, onFinish, onFile, onSelecting })
   fileInput.addEventListener('change', async () => {
     await importFiles(fileInput.files)
     fileInput.value = ''
@@ -65,7 +65,7 @@ export function initLibrary({ onOpen, onDelete, onFinish, onFile, onSelecting })
     if (!card) return
     if (isSelecting()) return toggleSelected(card.dataset.id)
     if (del) return onDelete([card.dataset.id])
-    if (e.target.closest('.card-file')) return onFile(card.dataset.id)
+    if (e.target.closest('.card-file')) return onFile([card.dataset.id])
     if (finish) return onFinish([card.dataset.id], !card.classList.contains('finished'))
     onOpen(card.dataset.id)
   })
@@ -213,6 +213,7 @@ const selectBtn = document.getElementById('select-btn')
 const selectClose = document.getElementById('select-close')
 const selectAll = document.getElementById('select-all')
 const selectFinish = document.getElementById('select-finish')
+const selectFile = document.getElementById('select-file')
 const selectRemove = document.getElementById('select-remove')
 
 let selected = null // ids of the selected books; null while not selecting
@@ -221,7 +222,7 @@ let selectingChanged = null
 
 export const isSelecting = () => !!selected
 
-function initSelection({ onDelete, onFinish, onSelecting }) {
+function initSelection({ onDelete, onFinish, onFile, onSelecting }) {
   selectingChanged = onSelecting
   selectBtn.addEventListener('click', () => {
     selected = new Set()
@@ -241,6 +242,7 @@ function initSelection({ onDelete, onFinish, onSelecting }) {
     await onFinish([...selected].filter(id => finishedIds.has(id) !== on), on)
     stopSelecting()
   })
+  selectFile.addEventListener('click', () => onFile([...selected]))
   // removed books leave the selection in render(); those that were kept stay in it
   selectRemove.addEventListener('click', () => onDelete([...selected]))
   grid.addEventListener('keydown', e => {
@@ -287,9 +289,11 @@ function showSelection() {
   document.getElementById('select-count').textContent =
     selected.size ? tf('n_selected', selected.size) : t('select_books')
   const ids = shownIds()
-  selectAll.textContent = allSelected(ids) ? t('select_none') : t('select_all')
+  selectAll.title = allSelected(ids) ? t('select_none') : t('select_all')
+  selectAll.setAttribute('aria-label', selectAll.title)
+  selectAll.querySelector('.long').textContent = selectAll.title
   selectAll.disabled = !ids.length
-  selectFinish.disabled = selectRemove.disabled = !selected.size
+  selectFinish.disabled = selectFile.disabled = selectRemove.disabled = !selected.size
   selectFinish.title = allFinished() ? t('mark_unfinished') : t('mark_finished')
   selectFinish.setAttribute('aria-label', selectFinish.title)
   selectFinish.querySelector('.long').textContent = selectFinish.title

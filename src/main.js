@@ -12,6 +12,7 @@ import { backupToDrive, restoreFromDrive, pullFromDrive, deleteFromDrive, isFurt
 import * as googleConfig from './config.js'
 import { handleBack } from './back.js'
 import { bookFile, canShare, fileName, saveFile } from './book-file.js'
+import { zipFiles } from './zip.js'
 import { createWakeLock } from './wake-lock.js'
 import { icon } from './icons.js'
 import { FONTS, loadFont } from './fonts.js'
@@ -1717,31 +1718,36 @@ removeBothBtn.addEventListener('click', async () => {
   if (removing === books) closeRemoveModal()
 })
 
-// ---------- sharing or downloading a book's file ----------
+// ---------- sharing or downloading the files of books ----------
 const fileModal = document.getElementById('file-modal')
 const fileTitle = document.getElementById('file-title')
+const fileExplain = document.getElementById('file-explain')
 const fileShareBtn = document.getElementById('file-share')
 const fileDownloadBtn = document.getElementById('file-download')
 const fileStatus = document.getElementById('file-status')
-let outgoing = null // the file the window offers
+let outgoing = null // the files the window offers
 let fileRequest = 0
 
-async function openFileModal(id) {
+async function openFileModal(ids) {
   const request = ++fileRequest
-  const book = await db.getBook(id)
-  if (!book) return
-  // read it before offering the buttons: browsers only open the share sheet
+  const books = (await Promise.all(ids.map(id => db.getBook(id)))).filter(Boolean)
+  if (!books.length) return
+  // get them before offering the buttons: browsers only open the share sheet
   // directly after a tap
-  const file = await bookFile(book).catch(e => {
+  const files = (await Promise.all(books.map(book => bookFile(book).catch(e => {
     console.error('everyread: could not read the book file', e)
     return null
-  })
+  })))).filter(Boolean)
   if (request !== fileRequest) return
-  if (!file) return showAppToast(t('file_missing'))
-  outgoing = file
-  fileTitle.textContent = book.title
-  fileStatus.textContent = ''
-  fileShareBtn.hidden = !canShare(file)
+  const missing = books.length - files.length
+  if (!files.length) return showAppToast(missing > 1 ? tf('files_missing', missing) : t('file_missing'))
+  outgoing = files
+  const many = books.length > 1
+  fileTitle.textContent = many ? tf('n_books', files.length) : books[0].title
+  fileExplain.textContent = many ? t('files_explain') : t('file_explain')
+  fileStatus.textContent = missing ? tf('files_missing', missing) : ''
+  fileShareBtn.disabled = fileDownloadBtn.disabled = false
+  fileShareBtn.hidden = !canShare(files)
   fileDownloadBtn.classList.toggle('primary', fileShareBtn.hidden)
   if (!readerSheet.hidden) closeSheet()
   fileModal.hidden = false
@@ -1752,26 +1758,47 @@ function closeFileModal() {
   fileModal.hidden = true
   syncBack()
 }
+function filesSent() {
+  closeFileModal()
+  stopSelecting()
+}
 document.getElementById('file-open').addEventListener('click', () => {
-  if (activeBookId != null) openFileModal(activeBookId)
+  if (activeBookId != null) openFileModal([activeBookId])
 })
 document.getElementById('file-cancel').addEventListener('click', closeFileModal)
 fileModal.addEventListener('click', e => { if (e.target === fileModal) closeFileModal() })
 
-fileDownloadBtn.addEventListener('click', () => {
-  saveFile(outgoing, outgoing.name)
-  closeFileModal()
+fileDownloadBtn.addEventListener('click', async () => {
+  const files = outgoing
+  if (files.length === 1) {
+    saveFile(files[0], files[0].name)
+    return filesSent()
+  }
+  // one ZIP: browsers may block a row of downloads
+  fileShareBtn.disabled = fileDownloadBtn.disabled = true
+  fileStatus.textContent = t('preparing_zip')
+  try {
+    const zip = await zipFiles(files)
+    if (outgoing !== files) return // cancelled meanwhile
+    saveFile(zip, 'everyread-books.zip')
+    filesSent()
+  } catch (e) {
+    console.error('everyread: could not make the ZIP', e)
+    if (outgoing !== files) return
+    fileStatus.textContent = e instanceof RangeError ? t('zip_too_large') : t('zip_failed')
+    fileShareBtn.disabled = fileDownloadBtn.disabled = false
+  }
 })
 fileShareBtn.addEventListener('click', async () => {
-  const file = outgoing
+  const files = outgoing
   fileShareBtn.disabled = true // a second share while one is open is refused
   fileStatus.textContent = ''
   try {
-    await navigator.share({ files: [file] })
-    if (outgoing === file) closeFileModal()
+    await navigator.share({ files })
+    if (outgoing === files) filesSent()
   } catch (e) {
     // AbortError: the reader closed the share sheet
-    if (e?.name !== 'AbortError' && outgoing === file) fileStatus.textContent = t('share_failed')
+    if (e?.name !== 'AbortError' && outgoing === files) fileStatus.textContent = t('share_failed')
   } finally { fileShareBtn.disabled = false }
 })
 

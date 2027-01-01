@@ -170,8 +170,10 @@ option { background: var(--card); color: var(--fg); }
 #select-bar .btn:not(.icon) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 40px; min-height: 40px; white-space: nowrap; }
 #select-bar .btn:disabled { opacity: .4; cursor: default; }
 #select-bar .btn .ico { width: 18px; height: 18px; }
-#select-count { font-size: 15px; white-space: nowrap; }
+#select-count { font-size: 15px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#select-bar .topbar-actions { flex: none; }
 #select-btn { flex: none; }
+@media (max-width: 800px) { #select-bar .long { display: none; } }
 
 .finished-heading {
   grid-column: 1 / -1; padding: 10px 0 2px; text-align: start; cursor: pointer;
@@ -441,10 +443,11 @@ foliate-view.fixed-layout { margin-bottom: 20px; }
   .reader-bar { gap: 6px; }
 }
 @media (max-width: 600px) {
-  :is(.btn.primary, #select-bar .btn) .long { display: none; }
-  #select-bar, #select-bar .topbar-actions { gap: 6px; }
+  .btn.primary .long { display: none; }
+  #select-bar, #select-bar .topbar-actions { gap: 5px; }
   #select-bar .btn { padding: 0 7px; }
-  #select-count { font-size: 14px; }
+  #select-bar .btn:not(.icon) { min-width: 38px; }
+  #select-count { font-size: 13px; }
 }
 
 /* reader theme is applied on the engine containers via inline styles/CSS vars */

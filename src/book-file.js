@@ -25,9 +25,9 @@ export async function bookFile(book) {
     { type: TYPES[book.format] ?? file.type })
 }
 
-/** Can this browser share files like this one? It may still refuse later. */
-export const canShare = file => {
-  try { return !!navigator.share && !!navigator.canShare?.({ files: [file] }) } catch { return false }
+/** Can this browser share files like these? It may still refuse later. */
+export const canShare = files => {
+  try { return !!navigator.share && !!navigator.canShare?.({ files }) } catch { return false }
 }
 
 export function saveFile(blob, name) {

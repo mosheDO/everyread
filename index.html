@@ -27,6 +27,7 @@
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-select-all" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12.3l3 3 5-6"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4h5v3M6.5 7l1 13h9l1-13"/></symbol>
     <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
   </svg>
@@ -49,8 +50,9 @@
         <button id="select-close" class="btn icon" aria-label="Cancel" data-i18n-aria="cancel" title="Cancel" data-i18n-title="cancel"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
         <strong id="select-count" aria-live="polite"></strong>
         <div class="topbar-actions">
-          <button id="select-all" class="btn"></button>
+          <button id="select-all" class="btn"><svg class="ico" aria-hidden="true"><use href="#i-select-all"/></svg><span class="long"></span></button>
           <button id="select-finish" class="btn"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><span class="long"></span></button>
+          <button id="select-file" class="btn" aria-label="Share or download" data-i18n-aria="share_or_download" title="Share or download" data-i18n-title="share_or_download"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg><span class="long" data-i18n="download">Download</span></button>
           <button id="select-remove" class="btn" aria-label="Remove" data-i18n-aria="remove" title="Remove" data-i18n-title="remove"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg><span class="long" data-i18n="remove">Remove</span></button>
         </div>
       </header>
@@ -376,7 +378,7 @@
       <div class="sync-card" role="dialog" aria-modal="true" aria-labelledby="file-heading">
         <h3 id="file-heading" data-i18n="share_or_download">Share or download</h3>
         <p id="file-title" class="sync-email" dir="auto"></p>
-        <p class="sync-sub" data-i18n="file_explain">The original book file, without your highlights and reading position.</p>
+        <p id="file-explain" class="sync-sub">The original book file, without your highlights and reading position.</p>
         <div class="sync-actions">
           <button id="file-share" class="btn primary" data-i18n="share">Share</button>
           <button id="file-download" class="btn primary" data-i18n="download">Download</button>
