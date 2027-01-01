@@ -164,15 +164,29 @@ export async function addMissingPdfCovers() {
 function showCover(id, cover) {
   for (const card of [...grid.querySelectorAll('.book-card'), continueCard]) {
     if (card.dataset.id === id)
-      card.querySelector('.cover-wrap, .continue-cover')?.replaceChildren(coverImage(cover))
+      card.querySelector('.cover-wrap, .continue-cover')?.replaceChildren(coverImage(id, cover))
   }
 }
 
-function coverImage(cover) {
+// book id → the object URL of its cover. One for as long as the book is in the
+// library: render() runs at every keystroke of a search. A cover never changes.
+const coverUrls = new Map()
+
+function coverImage(id, cover) {
+  if (!coverUrls.has(id)) coverUrls.set(id, URL.createObjectURL(cover))
   const img = document.createElement('img')
-  img.src = URL.createObjectURL(cover)
+  img.src = coverUrls.get(id)
   img.alt = ''
   return img
+}
+
+function forgetCoversExcept(books) {
+  const ids = new Set(books.map(b => b.id))
+  for (const [id, url] of coverUrls) {
+    if (ids.has(id)) continue
+    URL.revokeObjectURL(url)
+    coverUrls.delete(id)
+  }
 }
 
 // transient notice (duplicates, shared/launched imports)
@@ -234,6 +248,8 @@ export async function render() {
   const states = {}
   for (const b of books) states[b.id] = await db.getState(b.id)
 
+  forgetCoversExcept(books)
+
   // "continue reading": most recently touched unfinished book
   const unfinished = books
     .filter(b => (states[b.id]?.fraction ?? 0) > 0 && !db.isFinished(states[b.id]))
@@ -249,7 +265,7 @@ export async function render() {
     const cover = document.createElement('span')
     cover.className = 'continue-cover'
     if (b.cover) {
-      cover.append(coverImage(b.cover))
+      cover.append(coverImage(b.id, b.cover))
     } else {
       cover.textContent = (b.title ?? '?')[0]?.toUpperCase() ?? '?'
     }
@@ -316,7 +332,7 @@ function bookCard(b, state) {
   const coverWrap = document.createElement('div')
   coverWrap.className = 'cover-wrap'
   if (b.cover) {
-    coverWrap.append(coverImage(b.cover))
+    coverWrap.append(coverImage(b.id, b.cover))
   } else {
     const badge = document.createElement('span')
     badge.className = 'format-badge'
