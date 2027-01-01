@@ -121,6 +121,10 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
   "continue reading" banner for the most recent unfinished book. Books read to
   the end move to a foldable **Finished** section; the ✓ on a card marks or
   unmarks one by hand. The mark syncs with Drive.
+- **Select several books**: *Select* beside the sort menu turns the cards into
+  checkboxes, to mark books as finished, share or download them (as one ZIP
+  file), or remove them together. *Select all*
+  takes the books shown, so a search narrows it.
 - **Share or download a book**: ⤓ on a card, or *Book file* in the Aa tab, gives
   the original file back under a readable name. Share appears only where the
   browser can share that kind of file; Download works for all of them.
