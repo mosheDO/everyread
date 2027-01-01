@@ -5647,6 +5647,29 @@ def covers(p):
     page.reload(wait_until='networkidle')
     page.wait_for_timeout(2500)
     ok('a damaged PDF is not tried for ever', pdf_js() == [] and page.evaluate(BOOKS)['bad'][3] == 2, str(pdf_js()))
+
+    # -- one object URL per cover, however often the library is drawn --
+    page.evaluate("""() => {
+        window.made = []; window.revoked = []
+        const { createObjectURL, revokeObjectURL } = URL
+        URL.createObjectURL = b => { const url = createObjectURL.call(URL, b); made.push(url); return url }
+        URL.revokeObjectURL = url => { revoked.push(url); revokeObjectURL.call(URL, url) }
+    }""")
+    src = lambda sel: page.locator(f'{sel} img').get_attribute('src')
+    red_url = src('.book-card[data-id="old-red"]')
+    ok('the banner and the card share a cover URL', src('#continue-reading') == red_url)
+    for query, count in (('old-r', 1), ('old-', 2), ('', 3)):
+        page.fill('#library-search', query)
+        page.wait_for_function('n => document.querySelectorAll(".book-card").length === n', arg=count)
+    ok('a search makes no new cover URLs', page.evaluate('() => [made, revoked]') == [[], []],
+       str(page.evaluate('() => [made, revoked]')))
+    ok('and the covers still show', [colour('old-red'), colour('old-blue')] == ['red', 'blue'])
+    card('old-red').hover()
+    page.once('dialog', lambda d: d.accept())
+    card('old-red').locator('.card-delete').click()
+    page.wait_for_selector('.book-card[data-id="old-red"]', state='detached')
+    ok('deleting a book frees its cover URL', page.evaluate('() => revoked') == [red_url])
+    ok('and leaves the others', colour('old-blue') == 'blue')
     ok('no page errors', page_errors == [], str(page_errors[:1]))
     browser.close()
     print(f'COVERS: {len(PASS) - pass_before} checks passed')
