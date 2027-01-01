@@ -95,7 +95,8 @@ Planned: DjVu (djvu.js, GPL), DOCX (mammoth, BSD), unrar'd CBR.
 - **Read aloud** (EPUB/MOBI/FB2): ▶︎ in the toolbar reads the book via the Web
   Speech API, from the first sentence that begins on the current page and in
   the book's language (Hebrew is recognised by its letters, as many books are
-  labelled wrongly; without a matching voice it says so). Highlights each sentence, follows page/section turns;
+  labelled wrongly; without a matching voice a window lists the steps that add
+  one on that device). Highlights each sentence, follows page/section turns;
   after a pause it repeats the interrupted sentence. Choose the **reading voice**
   in the Aa tab (online voices are marked: the text is sent to their provider),
   and select a word → **Say as…** to correct how it is said in that book, such as
@@ -315,7 +316,8 @@ End-to-end browser suite — **682 checks, thirty-two journeys**:
   that code runs, neither when the book is added nor when it is read
 - *aloud* (stubbed speech): read aloud starts at the page in view, pauses and
   resumes, speaks whole sentences in the book's language (English, Hebrew, none
-  or a wrong one given), says when there is no voice for it; the sentence is
+  or a wrong one given), says when there is no voice for it and how to add one (Android,
+  iPhone); the sentence is
   marked without selecting it, so taps and the reader's own selection still work;
   choosing a voice; correcting how a word is said, follows into the next chapter and stops at the end of the book
 - *aloud_bar* (stubbed speech, a clock moved forward): the speed repeats the

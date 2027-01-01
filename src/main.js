@@ -7,6 +7,7 @@ import * as db from './db.js'
 import { findFix, wordOf } from './say-as.js'
 import { createReadAloud, langBase } from './read-aloud.js'
 import { initLibrary, render, importFiles, addMissingPdfCovers, showAppToast, isSelecting, stopSelecting } from './library.js'
+import { voiceSteps } from './platform.js'
 import { ensureToken, forgetToken, getUserEmail, hasToken, preloadGis } from './drive.js'
 import { backupToDrive, restoreFromDrive, pullFromDrive, deleteFromDrive, isFurther } from './sync.js'
 import * as googleConfig from './config.js'
@@ -234,6 +235,7 @@ const wakeLock = createWakeLock({ busy: () => aloud.isPlaying() })
 function closeTopLayer() {
   if (!pageGuide.hidden) closePageGuide()
   else if (!fileModal.hidden) closeFileModal()
+  else if (!voiceModal.hidden) closeVoiceHelp() // may be over the next one
   else if (!sayModal.hidden) closeSayModal()
   else if (!dictPop.hidden) closeDictPop()
   else if (!footnotePop.hidden) closeFootnotePop()
@@ -247,7 +249,8 @@ function closeTopLayer() {
 const syncBack = handleBack({
   onBack: closeTopLayer,
   isOpen: () => !readerView.hidden || !settingsModal.hidden || !syncModal.hidden
-    || !removeModal.hidden || !fileModal.hidden || !sayModal.hidden || isSelecting(),
+    || !removeModal.hidden || !fileModal.hidden || !sayModal.hidden || !voiceModal.hidden
+    || isSelecting(),
 })
 
 async function pickEngine(file, format) {
@@ -607,6 +610,10 @@ function onReaderKeydown(e) {
   }
   if (!fileModal.hidden) { // likewise; its buttons get their keys
     if (e.key === 'Escape') { e.preventDefault(); closeFileModal() }
+    return
+  }
+  if (!voiceModal.hidden) {
+    if (e.key === 'Escape') { e.preventDefault(); closeVoiceHelp() }
     return
   }
   if (!sayModal.hidden) {
@@ -1205,9 +1212,31 @@ async function renderBookmarks() {
 const aloud = createReadAloud({
   getEngine: () => engine,
   getWordFixes: () => wordFixes,
-  onNoVoice: lang => showAppToast(tf('no_voice', langName(langBase(lang))), 9000),
+  onNoVoice: lang => openVoiceHelp(langName(langBase(lang))),
   onSleep: () => { flushStateNow(); wakeLock.rest() },
 })
+
+// ---------- no voice for the book's language: how to add one ----------
+const voiceModal = document.getElementById('voice-modal')
+const voiceCloseBtn = document.getElementById('voice-close')
+
+function openVoiceHelp(lang) {
+  document.getElementById('voice-heading').textContent = tf('no_voice', lang)
+  document.getElementById('voice-steps').replaceChildren(...voiceSteps(lang).map(step => {
+    const li = document.createElement('li')
+    li.textContent = step
+    return li
+  }))
+  voiceModal.hidden = false
+  syncBack()
+  voiceCloseBtn.focus()
+}
+function closeVoiceHelp() {
+  voiceModal.hidden = true
+  syncBack()
+}
+voiceCloseBtn.addEventListener('click', closeVoiceHelp)
+voiceModal.addEventListener('click', e => { if (e.target === voiceModal) closeVoiceHelp() })
 
 // ---------- how a word is said: the reader's corrections ----------
 const sayModal = document.getElementById('say-modal')

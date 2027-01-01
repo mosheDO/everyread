@@ -66,7 +66,28 @@ export default {
     say_heading: 'How to say a word', say_explain: 'For read aloud, in this book. The page doesn’t change.',
     say_word: 'Word', say_as: 'Say it as', say_listen: 'Listen', say_save: 'Save',
     say_hint_he: 'Try vowel marks (אָלֶקְס) or another spelling, and listen. Leave out prefixes such as ו or ל: they are recognised.',
-    no_voice: lang => `This browser has no ${lang} voice, so it can’t read this book aloud. Add one in the device’s speech settings, or try another browser.`,
+    no_voice: lang => `No ${lang} voice on this device`,
+    no_voice_explain: 'Read aloud uses the voices of your device, and it has none for this book’s language. To add one:',
+    voice_steps_android: lang => [
+      'Open the phone’s Settings and search for “text-to-speech”.',
+      'Under “Preferred engine”, choose Google’s. If it is not there, install “Speech Recognition & Synthesis” by Google from the Play Store.',
+      `Tap the gear next to it, then “Install voice data”, and download ${lang}. If ${lang} is not listed, update that app in the Play Store.`,
+      'Close the browser and Everyread completely, and open the book again.'],
+    voice_steps_ios: lang => [
+      'Open Settings → Accessibility → Read & Speak (“Spoken Content” on older versions) → Voices.',
+      `Choose ${lang} and download a voice.`,
+      'Close Everyread completely, and open the book again.'],
+    voice_steps_windows: lang => [
+      'Open Settings → Time & language → Language & region → Add a language.',
+      `Choose ${lang}, and tick text-to-speech if it is offered.`,
+      'Close the browser completely, and open the book again. Or try Microsoft Edge, which has more voices, online.'],
+    voice_steps_mac: lang => [
+      'Open System Settings → Accessibility → Read & Speak (“Spoken Content” on older versions).',
+      `Open the list of system voices, choose to manage voices, and download one for ${lang}.`,
+      'Quit the browser, and open the book again.'],
+    voice_steps_other: lang => [
+      `Add a ${lang} voice in the device’s speech or accessibility settings, or try another browser.`,
+      'Close the browser completely, and open the book again.'],
     close: 'Close',
     page_of: (n, total) => `p. ${n} / ${total}`,
     page_n: n => `Page ${n}`,
