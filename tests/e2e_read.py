@@ -4158,6 +4158,257 @@ def finished(p):
     print(f'FINISHED: {len(PASS) - pass_before} checks passed')
 
 
+# ---------------------------------------------------------------- selecting several books
+def selecting(p):
+    """Several books at once: select, mark as finished, remove (here, or in Drive too)."""
+    print('\n[selecting] several books at once')
+    browser = p.chromium.launch(headless=True, channel='chromium', args=CHROMIUM_ARGS)
+    errors = []
+    names = ['Apple', 'Banana', 'Cherry', 'Date']
+    files = lambda: [{'name': f'{n}.txt', 'mimeType': 'text/plain', 'buffer': f'{n} text'.encode()} for n in names]
+    def add_books(page):
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.set_input_files('#file-input', files())
+        cards(page, 4)
+    def cards(page, n):
+        page.wait_for_function('n => document.querySelectorAll(".book-card").length === n', arg=n)
+    card = lambda page, text: page.locator('.book-card').filter(has_text=text)
+    titles = lambda page: sorted(page.locator('.book-card .book-title').all_inner_texts())
+    chosen = lambda page: sorted(page.locator('.book-card.selected .book-title').all_inner_texts())
+    count = lambda page: page.locator('#select-count').inner_text()
+
+    page = browser.new_page()
+    page.goto(BASE, wait_until='networkidle')
+    add_books(page)
+    page.click('#select-btn')
+    ok('the bar replaces the top bar', visible(page, '#select-bar') and not visible(page, '#settings-btn'))
+    ok('nothing selected: no actions', page.is_disabled('#select-remove') and page.is_disabled('#select-finish'))
+    card(page, 'Apple').click()
+    card(page, 'Banana').click()
+    card(page, 'Cherry').click()
+    card(page, 'Cherry').click()
+    ok('a click selects or unselects, and opens nothing',
+       chosen(page) == ['Apple', 'Banana'] and count(page) == '2 selected' and not visible(page, '#reader-view'))
+    ok("the cards' own buttons are out of the way", not visible(page, '.card-delete') and not visible(page, '.card-finish'))
+    card(page, 'Date').focus()
+    page.keyboard.press('Space')
+    ok('the keyboard selects too', card(page, 'Date').get_attribute('aria-checked') == 'true')
+    page.keyboard.press('Space')
+    page.screenshot(path=f'{SHOTS}/selecting-desktop.png')
+
+    def open_files():
+        page.click('#select-file')
+        page.wait_for_selector('#file-modal:not([hidden])')
+    page.evaluate("() => { navigator.canShare = () => false }")
+    open_files()
+    page.click('#file-cancel')
+    ok('cancelling a download keeps the selection', chosen(page) == ['Apple', 'Banana'])
+    open_files()
+    ok('the window tells how many files', page.locator('#file-title').inner_text() == '2 books'
+       and 'ZIP' in page.locator('#file-explain').inner_text())
+    with page.expect_download() as info:
+        page.click('#file-download')
+    with zipfile.ZipFile(info.value.path()) as z:
+        ok('they are downloaded in one ZIP, unchanged', z.testzip() is None
+           and {n: z.read(n) for n in z.namelist()} == {'Apple.txt': b'Apple text', 'Banana.txt': b'Banana text'}
+           and info.value.suggested_filename == 'everyread-books.zip', str(z.namelist()))
+    page.wait_for_selector('#select-bar', state='hidden')
+    page.click('#select-btn')
+    card(page, 'Cherry').click()
+    open_files()
+    with page.expect_download() as info:
+        page.click('#file-download')
+    ok('a single book is downloaded as it is', info.value.suggested_filename == 'Cherry.txt')
+    page.evaluate("""() => { navigator.canShare = () => true
+        navigator.share = async d => { window.__shared = d.files.map(f => f.name).sort() } }""")
+    page.click('#select-btn')
+    card(page, 'Apple').click()
+    card(page, 'Banana').click()
+    open_files()
+    page.click('#file-share')
+    page.wait_for_selector('#select-bar', state='hidden')
+    ok('sharing sends the books themselves', page.evaluate('() => window.__shared') == ['Apple.txt', 'Banana.txt'])
+    page.click('#select-btn')
+    card(page, 'Apple').click()
+    card(page, 'Banana').click()
+
+    page.click('#select-finish')
+    page.wait_for_selector('#select-bar', state='hidden')
+    done = lambda: sorted(page.locator('.book-card.finished .book-title').all_inner_texts())
+    ok('the selected books are marked as finished', done() == ['Apple', 'Banana'], str(done()))
+    page.click('#select-btn')
+    ok('selecting starts empty', chosen(page) == [])
+    card(page, 'Apple').click()
+    ok('finished books can be unmarked', 'not finished' in page.locator('#select-finish').inner_text())
+    card(page, 'Date').click()
+    ok('a mixed selection is marked', page.locator('#select-finish').inner_text() == 'Mark as finished')
+    card(page, 'Date').click()
+    page.click('#select-finish')
+    page.wait_for_selector('#select-bar', state='hidden')
+    ok('unmarked', done() == ['Banana'], str(done()))
+
+    page.click('#select-btn')
+    card(page, 'Apple').click()
+    page.fill('#library-search', 'cherry')
+    cards(page, 1)
+    page.click('#select-all')
+    ok('"Select all" adds the books shown', count(page) == '2 selected')
+    page.click('#select-all')
+    ok('and takes out only those', count(page) == '1 selected', count(page))
+    page.click('#select-all')
+    page.fill('#library-search', '')
+    cards(page, 4)
+    ok('a search keeps the selection', chosen(page) == ['Apple', 'Cherry'])
+    asked = []
+    page.once('dialog', lambda d: (asked.append(d.message), d.dismiss()))
+    page.click('#select-remove')
+    ok('asks once, with the number', asked == ['Remove 2 books from your library?'], str(asked))
+    ok('declined: all stays as it was', len(titles(page)) == 4 and chosen(page) == ['Apple', 'Cherry'])
+    page.once('dialog', lambda d: d.accept())
+    page.click('#select-remove')
+    cards(page, 2)
+    page.wait_for_selector('#select-bar', state='hidden')
+    ok('only the selected books are removed', titles(page) == ['Banana', 'Date'], str(titles(page)))
+    page.click('#select-btn')
+    page.click('#select-all')
+    page.click('#select-all')
+    ok('"Select all" twice clears the selection', chosen(page) == [])
+    page.go_back()
+    page.wait_for_selector('#select-bar', state='hidden')
+    ok('Back ends selecting', visible(page, '#library-view'))
+    card(page, 'Date').click()
+    page.wait_for_selector('#reader-view[data-ready]')
+    ok('and a click opens a book again', True)
+
+    # two books with one title, and a Hebrew one
+    page = browser.new_page()
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(BASE, wait_until='networkidle')
+    books = [epub_variant('Same', ''), epub_variant('Same', '<dc:creator></dc:creator>'), epub_variant('שלום', '')]
+    page.set_input_files('#file-input', [
+        {'name': f'{i}.epub', 'mimeType': 'application/epub+zip', 'buffer': b} for i, b in enumerate(books)])
+    cards(page, 3)
+    page.evaluate("() => { navigator.canShare = () => false }")
+    page.click('#select-btn')
+    page.click('#select-all')
+    page.click('#select-file')
+    with page.expect_download() as info:
+        page.click('#file-download')
+    with zipfile.ZipFile(info.value.path()) as z:
+        ok('the ZIP keeps equal and Hebrew names apart, and every byte', z.testzip() is None
+           and sorted(z.namelist()) == ['Same (2).epub', 'Same.epub', 'שלום.epub']
+           and sorted(map(z.read, z.namelist())) == sorted(books), str(z.namelist()))
+
+    # one whose file is gone
+    page.evaluate("""() => new Promise((resolve, reject) => {
+        const open = indexedDB.open('everyread')
+        open.onsuccess = () => {
+          const t = open.result.transaction(['books', 'files'], 'readwrite')
+          t.objectStore('books').getAll().onsuccess = e =>
+            t.objectStore('files').delete(e.target.result.find(b => b.title === 'שלום').id)
+          t.oncomplete = () => { open.result.close(); resolve() }
+          t.onerror = () => reject(t.error)
+        } })""")
+    page.click('#select-btn')
+    page.click('#select-all')
+    page.click('#select-file')
+    page.wait_for_selector('#file-modal:not([hidden])')
+    ok('a file that is gone is left out, and the window says so',
+       page.locator('#file-title').inner_text() == '2 books'
+       and '1 file can’t be read' in page.locator('#file-status').inner_text())
+    with page.expect_download() as info:
+        page.click('#file-download')
+    with zipfile.ZipFile(info.value.path()) as z:
+        ok('the others are in the ZIP', sorted(z.namelist()) == ['Same (2).epub', 'Same.epub'], str(z.namelist()))
+    page.click('#select-btn')
+    card(page, 'שלום').click()
+    card(page, 'Same').first.click()
+    page.click('#select-file')
+    page.wait_for_selector('#file-modal:not([hidden])')
+    ok('only one is left: the window is about that book', page.locator('#file-title').inner_text() == 'Same'
+       and 'ZIP' not in page.locator('#file-explain').inner_text(), page.locator('#file-title').inner_text())
+    with page.expect_download() as info:
+        page.click('#file-download')
+    ok('which is downloaded as it is', info.value.suggested_filename == 'Same.epub', info.value.suggested_filename)
+
+    # leaving while the files are still being looked up
+    page.click('#select-btn')
+    card(page, 'Same').first.click()
+    page.evaluate("""() => { document.querySelector('#select-file').click()
+        document.querySelector('#select-close').click() }""")
+    page.wait_for_timeout(600)
+    ok('ending the selection also ends its download', not visible(page, '#file-modal') and not visible(page, '#select-bar'))
+
+    # signed in: the window asks once for all
+    fake = FakeDrive()
+    page = _drive_device(browser, fake)
+    add_books(page)
+    _sync_do(page, '#sync-backup', 'Backed up 4 books')
+    def ask(*wanted):
+        if not visible(page, '#select-bar'): page.click('#select-btn')
+        for w in wanted: card(page, w).click()
+        page.click('#select-remove')
+        page.wait_for_selector('#remove-modal:not([hidden])')
+    ask('Apple', 'Banana')
+    ok('the window tells how many', page.locator('#remove-title').inner_text() == '2 books'
+       and page.locator('#remove-heading').inner_text() == 'Remove books')
+    page.go_back()
+    page.wait_for_selector('#remove-modal', state='hidden')
+    ok('Back closes the window first', chosen(page) == ['Apple', 'Banana'])
+    fake.broken = True
+    ask()
+    page.click('#remove-both')
+    page.wait_for_selector('#dup-toast:not([hidden])')
+    ok('Drive fails: the books are kept, and stay selected', chosen(page) == ['Apple', 'Banana']
+       and 'remove 2 books from Drive' in page.locator('#dup-toast').inner_text())
+    fake.broken = False
+    ask()
+    page.click('#remove-both')
+    cards(page, 2)
+    page.wait_for_selector('#remove-modal', state='hidden')
+    ok('device and Drive: both are gone from both',
+       len(fake.trash) == 2 and len(_drive_snapshot(fake)['books']) == 2 and not visible(page, '#select-bar'))
+    ask('Cherry', 'Date')
+    page.click('#remove-local')
+    cards(page, 0)
+    ok('this device only: the backup keeps them', len(fake.trash) == 2 and len(_drive_snapshot(fake)['books']) == 2)
+    ok('an empty library ends selecting', visible(page, '#settings-btn') and not visible(page, '#select-bar'))
+
+    # a small phone, in both languages
+    page = browser.new_page(**{**p.devices['iPhone 13'], 'viewport': {'width': 320, 'height': 640}})
+    page.goto(BASE, wait_until='networkidle')
+    add_books(page)
+    for lang in ('en', 'he'):
+        set_language(page, lang)
+        page.screenshot(path=f'{SHOTS}/selecting-phone-{lang}-before.png')
+        page.locator('#select-btn').tap()
+        card(page, 'Apple').tap()
+        card(page, 'Date').tap()
+        fits = page.evaluate("""() => [...document.querySelectorAll('#select-bar .btn, #select-count, #library-toolbar > *')]
+            .filter(e => e.offsetParent).every(e => {
+              const r = e.getBoundingClientRect()
+              return r.left >= 0 && r.right <= innerWidth && r.width > 30 && r.height < 45 })""")
+        ok(f'{lang}: tapping selects, and the bar fits', len(chosen(page)) == 2 and fits
+           and page.evaluate('() => document.documentElement.scrollWidth <= innerWidth'))
+        page.screenshot(path=f'{SHOTS}/selecting-phone-{lang}.png')
+        page.locator('#select-close').tap()
+    for lang in ('en', 'he'):
+        set_language(page, lang)
+        page.locator('#select-btn').tap()
+        page.locator('#select-all').tap() # the longest labels
+        for width in (360, 601, 801):
+            page.set_viewport_size({'width': width, 'height': 640})
+            ok(f'{lang}: the bar fits at {width}px', page.evaluate("""() => {
+                const r = [...document.querySelectorAll('#select-bar > *')].map(e => e.getBoundingClientRect())
+                const count = document.querySelector('#select-count')
+                return r.every(b => b.left >= 0 && b.right <= innerWidth) && count.scrollWidth <= count.clientWidth }"""))
+        page.set_viewport_size({'width': 320, 'height': 640})
+        page.locator('#select-close').tap()
+    ok('no page errors', errors == [], str(errors[:1]))
+    browser.close()
+    print(f'SELECTING: {len(PASS) - pass_before} checks passed')
+
+
 # ---------------------------------------------------------------- run 18: export
 def epub_variant(title, creators):
     """The test EPUB with another title and other <dc:creator> elements."""
@@ -5461,7 +5712,7 @@ def run_parallel(names, jobs):
 def main():
     global pass_before
     journeys = [desktop, mobile, upgrade, duplicates, sync, devices, autosync, furthest, signin, intake, resume,
-                language, settings, storage, turning, typography, pages, goto, contents, back, awake, days, finished, export,
+                language, settings, storage, turning, typography, pages, goto, contents, back, awake, days, finished, selecting, export,
                 help_pages, help_limits, visits, scripts, aloud, aloud_bar, covers, errors]
     wanted = ARGS.journeys
     unknown = set(wanted) - {j.__name__ for j in journeys}
