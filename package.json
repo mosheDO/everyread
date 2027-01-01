@@ -1,7 +1,7 @@
 {
   "name": "everyread",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "Offline-first web reader for every device — EPUB, PDF, MOBI, FB2, CBZ, TXT",
   "scripts": {
