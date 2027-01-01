@@ -6,12 +6,13 @@ import { registerSW } from 'virtual:pwa-register'
 import * as db from './db.js'
 import { findFix, wordOf } from './say-as.js'
 import { createReadAloud, langBase } from './read-aloud.js'
-import { initLibrary, render, importFiles, addMissingPdfCovers, showAppToast } from './library.js'
+import { initLibrary, render, importFiles, addMissingPdfCovers, showAppToast, isSelecting, stopSelecting } from './library.js'
 import { ensureToken, forgetToken, getUserEmail, hasToken, preloadGis } from './drive.js'
 import { backupToDrive, restoreFromDrive, pullFromDrive, deleteFromDrive, isFurther } from './sync.js'
 import * as googleConfig from './config.js'
 import { handleBack } from './back.js'
 import { bookFile, canShare, fileName, saveFile } from './book-file.js'
+import { zipFiles } from './zip.js'
 import { createWakeLock } from './wake-lock.js'
 import { icon } from './icons.js'
 import { FONTS, loadFont } from './fonts.js'
@@ -211,10 +212,14 @@ let refreshReadingTime = null // redraws the reading-time row (set by openBook)
 
 initLibrary({
   onOpen: openBook,
-  onDelete: askRemoveBook,
+  onDelete: askRemoveBooks,
   onFile: openFileModal,
-  onFinish: async (id, on) => {
-    await db.setFinished(id, on)
+  onSelecting: () => {
+    fileRequest++ // a window still on its way belongs to the old selection
+    syncBack()
+  },
+  onFinish: async (ids, on) => {
+    for (const id of ids) await db.setFinished(id, on)
     await render()
     autoSync({ pull: false })
   },
@@ -237,11 +242,12 @@ function closeTopLayer() {
   else if (!syncModal.hidden) closeSyncModal()
   else if (!removeModal.hidden) closeRemoveModal()
   else if (!readerView.hidden) doCloseBook()
+  else if (isSelecting()) stopSelecting()
 }
 const syncBack = handleBack({
   onBack: closeTopLayer,
   isOpen: () => !readerView.hidden || !settingsModal.hidden || !syncModal.hidden
-    || !removeModal.hidden || !fileModal.hidden || !sayModal.hidden,
+    || !removeModal.hidden || !fileModal.hidden || !sayModal.hidden || isSelecting(),
 })
 
 async function pickEngine(file, format) {
@@ -1645,24 +1651,28 @@ document.getElementById('sync-pill-close').addEventListener('click', () => {
   refreshSyncPill()
 })
 
-// ---------- removing a book (this device, or Drive as well) ----------
+// ---------- removing books (this device, or Drive as well) ----------
 const removeModal = document.getElementById('remove-modal')
+const removeHeading = document.getElementById('remove-heading')
 const removeTitle = document.getElementById('remove-title')
 const removeLocalBtn = document.getElementById('remove-local')
 const removeBothBtn = document.getElementById('remove-both')
 const removeStatus = document.getElementById('remove-status')
-let removing = null // the book the window is asking about
+let removing = null // the books the window is asking about
 
-async function askRemoveBook(id) {
+async function askRemoveBooks(ids) {
   const signedIn = googleConfig.isGoogleConfigured() && localStorage.getItem('everyread-drive-email')
   if (!signedIn) {
-    if (confirm(t('confirm_remove_book'))) await removeLocally(id)
+    const question = ids.length > 1 ? tf('confirm_remove_books', ids.length) : t('confirm_remove_book')
+    if (confirm(question)) await removeLocally(ids)
     return
   }
-  const book = await db.getBook(id)
-  if (!book) return
-  removing = book
-  removeTitle.textContent = book.title
+  const books = (await Promise.all(ids.map(id => db.getBook(id)))).filter(Boolean)
+  if (!books.length) return
+  removing = books
+  const many = books.length > 1
+  removeHeading.textContent = many ? t('remove_books_title') : t('remove_title')
+  removeTitle.textContent = many ? tf('n_books', books.length) : books[0].title
   removeStatus.textContent = ''
   removeLocalBtn.disabled = removeBothBtn.disabled = false
   removeModal.hidden = false
@@ -1674,60 +1684,76 @@ function closeRemoveModal() {
   removeModal.hidden = true
   syncBack()
 }
-async function removeLocally(id) {
-  await db.deleteBook(id)
-  await render()
+async function removeLocally(ids) {
+  try { for (const id of ids) await db.deleteBook(id) }
+  finally { await render() }
 }
 document.getElementById('remove-cancel').addEventListener('click', closeRemoveModal)
 removeModal.addEventListener('click', e => { if (e.target === removeModal) closeRemoveModal() })
 
 removeLocalBtn.addEventListener('click', async () => {
-  const { id } = removing
+  const ids = removing.map(b => b.id)
   closeRemoveModal()
-  await removeLocally(id)
+  await removeLocally(ids)
 })
 
-// Drive first: if that fails the book is still here, to try again
+// Drive first: if that fails the book is still here, to try again, and so are
+// those after it
 removeBothBtn.addEventListener('click', async () => {
-  const book = removing
+  const books = removing
+  let done = 0
   removeLocalBtn.disabled = removeBothBtn.disabled = true
   removeStatus.textContent = t('removing_from_drive')
   try {
     await ensureToken()
-    await deleteFromDrive(book.sha256)
-    await removeLocally(book.id)
+    for (const { id, sha256 } of books) {
+      if (removing !== books) break // cancelled: the rest stay
+      await deleteFromDrive(sha256)
+      await removeLocally([id])
+      done++
+    }
   } catch (e) {
-    showAppToast(tf('remove_drive_failed', e?.message ?? e))
+    const msg = e?.message ?? e
+    showAppToast(books.length > 1
+      ? tf('remove_drive_failed_n', books.length - done, msg) : tf('remove_drive_failed', msg))
   }
-  // it may have been closed meanwhile, and be asking about another book
-  if (removing === book) closeRemoveModal()
+  // it may have been closed meanwhile, and be asking about other books
+  if (removing === books) closeRemoveModal()
 })
 
-// ---------- sharing or downloading a book's file ----------
+// ---------- sharing or downloading the files of books ----------
 const fileModal = document.getElementById('file-modal')
 const fileTitle = document.getElementById('file-title')
+const fileExplain = document.getElementById('file-explain')
 const fileShareBtn = document.getElementById('file-share')
 const fileDownloadBtn = document.getElementById('file-download')
 const fileStatus = document.getElementById('file-status')
-let outgoing = null // the file the window offers
+let outgoing = null // the files the window offers
 let fileRequest = 0
 
-async function openFileModal(id) {
+async function openFileModal(ids) {
   const request = ++fileRequest
-  const book = await db.getBook(id)
-  if (!book) return
-  // read it before offering the buttons: browsers only open the share sheet
+  const books = (await Promise.all(ids.map(id => db.getBook(id)))).filter(Boolean)
+  if (!books.length) return
+  // get them before offering the buttons: browsers only open the share sheet
   // directly after a tap
-  const file = await bookFile(book).catch(e => {
-    console.error('everyread: could not read the book file', e)
-    return null
-  })
+  const found = (await Promise.all(books.map(async book => ({
+    book,
+    file: await bookFile(book).catch(e => {
+      console.error('everyread: could not read the book file', e)
+      return null
+    }),
+  })))).filter(({ file }) => file)
   if (request !== fileRequest) return
-  if (!file) return showAppToast(t('file_missing'))
-  outgoing = file
-  fileTitle.textContent = book.title
-  fileStatus.textContent = ''
-  fileShareBtn.hidden = !canShare(file)
+  const missing = books.length - found.length
+  if (!found.length) return showAppToast(missing > 1 ? tf('files_missing', missing) : t('file_missing'))
+  const files = outgoing = found.map(({ file }) => file)
+  const many = files.length > 1
+  fileTitle.textContent = many ? tf('n_books', files.length) : found[0].book.title
+  fileExplain.textContent = many ? t('files_explain') : t('file_explain')
+  fileStatus.textContent = missing ? tf('files_missing', missing) : ''
+  fileShareBtn.disabled = fileDownloadBtn.disabled = false
+  fileShareBtn.hidden = !canShare(files)
   fileDownloadBtn.classList.toggle('primary', fileShareBtn.hidden)
   if (!readerSheet.hidden) closeSheet()
   fileModal.hidden = false
@@ -1738,26 +1764,47 @@ function closeFileModal() {
   fileModal.hidden = true
   syncBack()
 }
+function filesSent() {
+  closeFileModal()
+  stopSelecting()
+}
 document.getElementById('file-open').addEventListener('click', () => {
-  if (activeBookId != null) openFileModal(activeBookId)
+  if (activeBookId != null) openFileModal([activeBookId])
 })
 document.getElementById('file-cancel').addEventListener('click', closeFileModal)
 fileModal.addEventListener('click', e => { if (e.target === fileModal) closeFileModal() })
 
-fileDownloadBtn.addEventListener('click', () => {
-  saveFile(outgoing, outgoing.name)
-  closeFileModal()
+fileDownloadBtn.addEventListener('click', async () => {
+  const files = outgoing
+  if (files.length === 1) {
+    saveFile(files[0], files[0].name)
+    return filesSent()
+  }
+  // one ZIP: browsers may block a row of downloads
+  fileShareBtn.disabled = fileDownloadBtn.disabled = true
+  fileStatus.textContent = t('preparing_zip')
+  try {
+    const zip = await zipFiles(files)
+    if (outgoing !== files) return // cancelled meanwhile
+    saveFile(zip, 'everyread-books.zip')
+    filesSent()
+  } catch (e) {
+    console.error('everyread: could not make the ZIP', e)
+    if (outgoing !== files) return
+    fileStatus.textContent = e instanceof RangeError ? t('zip_too_large') : t('zip_failed')
+    fileShareBtn.disabled = fileDownloadBtn.disabled = false
+  }
 })
 fileShareBtn.addEventListener('click', async () => {
-  const file = outgoing
+  const files = outgoing
   fileShareBtn.disabled = true // a second share while one is open is refused
   fileStatus.textContent = ''
   try {
-    await navigator.share({ files: [file] })
-    if (outgoing === file) closeFileModal()
+    await navigator.share({ files })
+    if (outgoing === files) filesSent()
   } catch (e) {
     // AbortError: the reader closed the share sheet
-    if (e?.name !== 'AbortError' && outgoing === file) fileStatus.textContent = t('share_failed')
+    if (e?.name !== 'AbortError' && outgoing === files) fileStatus.textContent = t('share_failed')
   } finally { fileShareBtn.disabled = false }
 })
 
