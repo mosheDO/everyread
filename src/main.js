@@ -214,7 +214,10 @@ initLibrary({
   onOpen: openBook,
   onDelete: askRemoveBooks,
   onFile: openFileModal,
-  onSelecting: () => syncBack(),
+  onSelecting: () => {
+    fileRequest++ // a window still on its way belongs to the old selection
+    syncBack()
+  },
   onFinish: async (ids, on) => {
     for (const id of ids) await db.setFinished(id, on)
     await render()

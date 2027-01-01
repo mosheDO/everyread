@@ -4331,6 +4331,14 @@ def selecting(p):
         page.click('#file-download')
     ok('which is downloaded as it is', info.value.suggested_filename == 'Same.epub', info.value.suggested_filename)
 
+    # leaving while the files are still being looked up
+    page.click('#select-btn')
+    card(page, 'Same').first.click()
+    page.evaluate("""() => { document.querySelector('#select-file').click()
+        document.querySelector('#select-close').click() }""")
+    page.wait_for_timeout(600)
+    ok('ending the selection also ends its download', not visible(page, '#file-modal') and not visible(page, '#select-bar'))
+
     # signed in: the window asks once for all
     fake = FakeDrive()
     page = _drive_device(browser, fake)
