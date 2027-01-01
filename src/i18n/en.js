@@ -23,7 +23,7 @@ export default {
     finished_n: n => `Finished (${n})`,
     mark_finished: 'Mark as finished', mark_unfinished: 'Mark as not finished',
     select: 'Select', select_books: 'Select books',
-    select_all: 'Select all', select_none: 'Clear selection',
+    select_all: 'Select all', select_none: 'Unselect all',
     n_selected: n => `${n} selected`,
     file_missing: 'This book’s file can’t be read. Remove the book and add it again.',
     open_failed: title => `“${title}” can’t be opened. The file may be damaged.`,

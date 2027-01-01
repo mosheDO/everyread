@@ -22,7 +22,7 @@ export default {
     finished_n: n => `ספרים שסיימתי (${n})`,
     mark_finished: 'סימון כספר שסיימתי', mark_unfinished: 'ביטול הסימון כספר שסיימתי',
     select: 'בחירה', select_books: 'בחירת ספרים',
-    select_all: 'בחירת הכול', select_none: 'ניקוי הבחירה',
+    select_all: 'בחירת הכול', select_none: 'ביטול בחירת הכול',
     n_selected: n => n === 1 ? 'נבחר ספר אחד' : `נבחרו ${n}`,
     file_missing: 'לא ניתן לקרוא את קובץ הספר. הסירו את הספר והוסיפו אותו מחדש.',
     open_failed: title => `לא ניתן לפתוח את "${title}". ייתכן שהקובץ פגום.`,

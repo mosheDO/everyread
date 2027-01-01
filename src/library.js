@@ -233,7 +233,7 @@ function initSelection({ onDelete, onFinish, onFile, onSelecting }) {
   selectClose.addEventListener('click', stopSelecting)
   selectAll.addEventListener('click', () => {
     const ids = shownIds()
-    if (allSelected(ids)) selected.clear()
+    if (allSelected(ids)) for (const id of ids) selected.delete(id)
     else for (const id of ids) selected.add(id)
     showSelection()
   })

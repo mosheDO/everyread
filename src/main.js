@@ -1734,16 +1734,19 @@ async function openFileModal(ids) {
   if (!books.length) return
   // get them before offering the buttons: browsers only open the share sheet
   // directly after a tap
-  const files = (await Promise.all(books.map(book => bookFile(book).catch(e => {
-    console.error('everyread: could not read the book file', e)
-    return null
-  })))).filter(Boolean)
+  const found = (await Promise.all(books.map(async book => ({
+    book,
+    file: await bookFile(book).catch(e => {
+      console.error('everyread: could not read the book file', e)
+      return null
+    }),
+  })))).filter(({ file }) => file)
   if (request !== fileRequest) return
-  const missing = books.length - files.length
-  if (!files.length) return showAppToast(missing > 1 ? tf('files_missing', missing) : t('file_missing'))
-  outgoing = files
-  const many = books.length > 1
-  fileTitle.textContent = many ? tf('n_books', files.length) : books[0].title
+  const missing = books.length - found.length
+  if (!found.length) return showAppToast(missing > 1 ? tf('files_missing', missing) : t('file_missing'))
+  const files = outgoing = found.map(({ file }) => file)
+  const many = files.length > 1
+  fileTitle.textContent = many ? tf('n_books', files.length) : found[0].book.title
   fileExplain.textContent = many ? t('files_explain') : t('file_explain')
   fileStatus.textContent = missing ? tf('files_missing', missing) : ''
   fileShareBtn.disabled = fileDownloadBtn.disabled = false

@@ -4253,6 +4253,9 @@ def selecting(p):
     cards(page, 1)
     page.click('#select-all')
     ok('"Select all" adds the books shown', count(page) == '2 selected')
+    page.click('#select-all')
+    ok('and takes out only those', count(page) == '1 selected', count(page))
+    page.click('#select-all')
     page.fill('#library-search', '')
     cards(page, 4)
     ok('a search keeps the selection', chosen(page) == ['Apple', 'Cherry'])
@@ -4317,6 +4320,16 @@ def selecting(p):
         page.click('#file-download')
     with zipfile.ZipFile(info.value.path()) as z:
         ok('the others are in the ZIP', sorted(z.namelist()) == ['Same (2).epub', 'Same.epub'], str(z.namelist()))
+    page.click('#select-btn')
+    card(page, 'שלום').click()
+    card(page, 'Same').first.click()
+    page.click('#select-file')
+    page.wait_for_selector('#file-modal:not([hidden])')
+    ok('only one is left: the window is about that book', page.locator('#file-title').inner_text() == 'Same'
+       and 'ZIP' not in page.locator('#file-explain').inner_text(), page.locator('#file-title').inner_text())
+    with page.expect_download() as info:
+        page.click('#file-download')
+    ok('which is downloaded as it is', info.value.suggested_filename == 'Same.epub', info.value.suggested_filename)
 
     # signed in: the window asks once for all
     fake = FakeDrive()
